@@ -48,7 +48,9 @@ from app.routes import (
     api_docs_md,
     api_keys,
     auth,
+    invite_links,
     jobs,
+    join,
     logs,
     mapdata,
     meta,
@@ -79,6 +81,17 @@ class RequireTwoFactor(Guard):
         return None if get_config(request).two_factor_enabled else not_found("not found")
 
 
+class RequireInviteLinks(Guard):
+    """Makes every invite route answer 404 while auth.invite_links is off. Per
+    request, for the same reason as RequireMCP. The /join page itself is
+    StaticServer.serve_join_page, so a person gets the styled 404 instead."""
+
+    statuses = (404,)
+
+    def refuse(self, request: Request) -> Response | None:
+        return None if get_config(request).invite_links_enabled else not_found("not found")
+
+
 class RequireLogs(Guard):
     """Makes the activity log's routes answer 404 while the log is off
     (logs.enabled). Per request, like RequireWebhooks."""
@@ -98,7 +111,9 @@ MODULES = [
     api_docs_md,
     api_keys,
     auth,
+    invite_links,
     jobs,
+    join,
     logs,
     mapdata,
     meta,
@@ -120,6 +135,7 @@ MODULES = [
 # exactly what an unregistered route would say. It goes in front of every
 # other guard. Go's featureGuards (server/routes/routes.go) is the same map.
 FEATURE_GUARDS: dict[str, type[Guard]] = {
+    "invite_links": RequireInviteLinks,
     "two_factor": RequireTwoFactor,
     "api_keys": RequireAPIKeys,
     "logs": RequireLogs,
@@ -220,6 +236,7 @@ def build_routes(static_server: StaticServer, live_reload: Watcher | None = None
         # A shared route's link opens the planner on it (saved_routes.py).
         Route("/r/{token}", static_server.serve_route_link),
         Route("/v/{token}", static_server.serve_route_link),
+        Route("/join/{credential:path}", static_server.serve_join_page),
         # The readable API and MCP references (app/routes/api_docs_md.py).
         Route("/docs/{page:path}", static_server.serve_docs_page),
     ]

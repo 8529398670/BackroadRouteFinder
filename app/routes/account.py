@@ -19,6 +19,7 @@ from app.core.security import actor_from, clear_session_cookie, decrypt_cookie
 from app.models import login_tokens, sessions, users
 from app.models import to_iso
 from app.models import api_keys
+from app.models import pins
 from app.models import themes
 from app.models import two_factor
 from app.routes.api_docs_md import api_doc_url
@@ -75,10 +76,12 @@ class Me(Reply, kw_only=True):
     themes_custom: Annotated[bool, Meta(description="Whether you have your own list rather than following the defaults.", extra_json_schema={"x-feature": "appearance"})]
     themes_builtins: Annotated[int, Meta(description="Which built-in themes that list has seen (see builtins on POST /api/account/themes).", extra_json_schema={"x-feature": "appearance"})]
     theme_id: Annotated[str, Meta(description="The theme you use. Empty: the first.", extra_json_schema={"x-feature": "appearance"})]
+    has_pin: Annotated[bool, Meta(extra_json_schema={"x-feature": "invite_links"})]
     two_factor: Annotated[bool, Meta(extra_json_schema={"x-feature": "two_factor"})]
     two_factor_enabled: Annotated[bool, Meta(extra_json_schema={"x-feature": "two_factor"})]
     auth: str
     api_keys_enabled: Annotated[bool, Meta(extra_json_schema={"x-feature": "api_keys"})]
+    invite_links_enabled: Annotated[bool, Meta(description="Whether invite links are on.", extra_json_schema={"x-feature": "invite_links"})]
     logs_enabled: Annotated[bool, Meta(extra_json_schema={"x-feature": "logs"})]
     logs_ui_clicks: Annotated[bool, Meta(extra_json_schema={"x-feature": "logs"})]
     csrf_token: Annotated[str, Meta(description="Browser sessions only.")] | UnsetType = UNSET
@@ -138,10 +141,12 @@ def me(request: Request) -> Me:
         themes_custom=themes_custom,
         themes_builtins=themes_builtins,
         theme_id=actor.user.theme_id,
+        has_pin=pins.has_pin(actor.user),
         two_factor=two_factor.is_on(actor.user),
         two_factor_enabled=cfg.two_factor_enabled,
         auth=actor.method,
         api_keys_enabled=cfg.api_keys_enabled,
+        invite_links_enabled=cfg.invite_links_enabled,
         # Whether track.js sends anything, and whether it sends clicks.
         logs_enabled=cfg.logs.enabled,
         logs_ui_clicks=cfg.logs.enabled and cfg.logs.ui_clicks,
@@ -182,6 +187,8 @@ def capabilities(cfg: Config) -> list[str]:
     found = ["viewer_role", "account_expiry"]
     if cfg.api_keys_enabled:
         found.append("key_minting")
+    if cfg.invite_links_enabled:
+        found.append("invite_links")
     if cfg.api_keys_enabled:
         found.append("key_sign_in")
         found.append("service_accounts")
@@ -230,6 +237,32 @@ def rename(request: Request, body: Rename) -> RenameUserReply:
     name = body.display_name.strip()
     audit(request, KIND_AUTH, "renamed own account", {"name": name})
     return RenameUserReply(ok=True, display_name=name)
+
+
+class SetPIN(RequestType):
+    pin: Annotated[str, Meta(extra={"error": "bad_pin"})]
+
+
+class SetPINReply(Reply):
+    ok: bool
+    has_pin: bool
+
+
+@route(
+    "POST /api/account/pin", summary="Set or clear your PIN",
+    tag="Account", access=SESSION_ONLY, feature="invite_links",
+)
+def set_pin(request: Request, body: SetPIN) -> SetPINReply:
+    """Set, or with an empty pin clear, the PIN asked for when this account
+    signs back in through an invite link (see app/models/pins.py)."""
+    refuse_key_born(request)
+    try:
+        if not pins.set_user_pin(get_store(request), actor_from(request).user.id, body.pin):
+            raise Refused.internal("set pin: the signed-in account has no record")
+    except pins.BadPinError:
+        raise Refused(400, "bad_pin") from None
+    audit(request, KIND_AUTH, "pin changed", {"has_pin": body.pin != ""})
+    return SetPINReply(ok=True, has_pin=body.pin != "")
 
 
 class MyLoginLink(RequestType):

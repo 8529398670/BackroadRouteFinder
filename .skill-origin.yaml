@@ -5,6 +5,6 @@ commit: bdc6937c460d388dac30ddfbba4cabd09688c61b
 project_name: "Backroad Route Finder"
 slug: backroad-route-finder
 port: 39949
-features: [two_factor, api_keys]
+features: [two_factor, api_keys, invite_links]
 tests: false
-pruned: [backups, files, invite_links, mcp, metrics, passwords, webhooks]
+pruned: [backups, files, mcp, metrics, passwords, webhooks]
