@@ -445,6 +445,10 @@ navigate:
   # The map's orientation toggle; the label names the mode it is in now.
   north_up: "North up"
   heading_up: "Direction of travel up"
+  # The toggle between the flat map and the tilted, follow-the-car view.
+  drive_view: "Drive view (3D)"
+  drive_label: "Tilted view of the road ahead, following your position."
+  drive_failed: "The drive view couldn't load, so the flat map is shown."
   auto_reroute: "Reroute automatically"
   eta: "arrive {time}"
   then: "Then {what}"

@@ -37,7 +37,9 @@ const Basemap = {
   selfInfo: null,
   selfChecked: null,
   maps: [],
+  listeners: [],
   loading: null,
+  LIBERTY: "https://tiles.openfreemap.org/styles/liberty",
   // Raster tiles failing this many times within ERROR_WINDOW_MS while
   // watching is taken as no signal (navigator.onLine stays true on a phone
   // with bars but no data).
@@ -62,7 +64,7 @@ const Basemap = {
         .catch( () => null )
         .then( ( info ) => {
           this.selfInfo = info && info.version ? info : null;
-          if ( this.selfInfo ) this.maps.forEach( ( entry ) => this.apply( entry ) );
+          if ( this.selfInfo ) this.changed();
           return this.selfInfo;
         } );
     }
@@ -74,7 +76,7 @@ const Basemap = {
     if ( want === this.source ) return;
     this.source = want;
     if ( want === "self" ) this.checkSelf();
-    this.maps.forEach( ( entry ) => this.apply( entry ) );
+    this.changed();
   },
 
   // "english" forces the vector map whatever the person chose; null gives
@@ -82,7 +84,7 @@ const Basemap = {
   setOverride( value ) {
     if ( value === this.override ) return;
     this.override = value;
-    this.maps.forEach( ( entry ) => this.apply( entry ) );
+    this.changed();
   },
 
   // Navigate, while driving: switch to the downloaded map when the signal goes.
@@ -132,7 +134,56 @@ const Basemap = {
     const want = labels === "english" ? "english" : "local";
     if ( want === this.labels ) return;
     this.labels = want;
+    this.changed();
+  },
+
+  // The picture changed: every Leaflet map follows, and so does anyone
+  // listening (Navigate's drive view, a MapLibre map of its own).
+  changed() {
     this.maps.forEach( ( entry ) => this.apply( entry ) );
+    this.listeners.forEach( ( fn ) => fn() );
+  },
+
+  listen( fn ) {
+    this.listeners.push( fn );
+  },
+
+  // A MapLibre style for a map of its own (Navigate's drive view), which
+  // tilts, so it cannot be Leaflet's: always vector, as the raster tiles are
+  // not MapLibre's to fetch (the CSP's connect-src). The key says which one
+  // it is, so a listener can tell whether anything changed.
+  glKey() {
+    const want = this.effective();
+    return want.source + ":" + want.labels;
+  },
+
+  async glStyle() {
+    await this.loadMapLibre();
+    const want = this.effective();
+    if ( want.source === "self" ) return this.selfStyle( want.labels );
+    if ( want.labels === "english" ) return this.LIBERTY;
+    // "local" on the public map: OpenFreeMap's style with each name as the
+    // map's own data has it, as the raster map shows them.
+    if ( !this.libertyLocal ) {
+      this.libertyLocal = fetch( this.LIBERTY )
+        .then( ( response ) => {
+          if ( !response.ok ) throw new Error( response.statusText );
+          return response.json();
+        } )
+        .then( ( style ) => Object.assign( {} , style , { layers: style.layers.map( ( layer ) => this.libertyNames( layer ) ) } ) )
+        .catch( ( error ) => { this.libertyLocal = null; throw error; } );
+    }
+    return this.libertyLocal;
+  },
+
+  // Liberty puts the Latin name above the local one; "local" wants the plain
+  // name only. Road numbers (ref) stay as they are.
+  libertyNames( layer ) {
+    const field = layer.layout && layer.layout[ "text-field" ];
+    if ( !field ) return layer;
+    const text = JSON.stringify( field );
+    if ( text.includes( "\"ref\"" ) || !( text.includes( "name:latin" ) || text.includes( "name_en" ) || text.includes( "name:en" ) ) ) return layer;
+    return Object.assign( {} , layer , { layout: Object.assign( {} , layer.layout , { "text-field": [ "coalesce" , [ "get" , "name" ] , [ "get" , "name:latin" ] ] } ) } );
   },
 
   async apply( entry ) {
@@ -152,7 +203,7 @@ const Basemap = {
       layer = want.source === "self"
         ? new this.VectorLayer( { style: this.selfStyle( want.labels ) , attribution: I18n.get( "plan.map_attribution_self" ) } )
         : new this.VectorLayer( {
-          style: "https://tiles.openfreemap.org/styles/liberty",
+          style: this.LIBERTY,
           attribution: I18n.get( "plan.map_attribution_english" ),
         } );
       if ( want.source === "self" ) layer.on( "tileerror" , () => this.tileFailed() );

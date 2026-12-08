@@ -15,6 +15,11 @@
 // the screen is kept awake (Wake Lock) while driving. Stopped or crawling,
 // the phone's compass (compass.js) says which way is ahead; the screen can go
 // fullscreen where the browser allows it.
+//
+// Drive view (a toggle, kept per device) swaps the flat map for a tilted,
+// heading-up one that follows the car like a car's own GPS: a MapLibre map of
+// its own (Leaflet cannot tilt), over the Leaflet one, drawing the route
+// itself. Everything else (the turn card, prompts, rerouting) is shared.
 const Navigate = {
   STORAGE: "navigate-trip",
   MUTE: "navigate-muted",
@@ -43,6 +48,18 @@ const Navigate = {
   SAY_AT_EXIT: [ 2000 , 805 , 300 ],
   SAY_NOW_M: 30,
   WAYPOINTS_MAX: 10,
+  // "map" (the flat Leaflet map) or "drive" (the tilted drive view).
+  VIEW: "navigate-view",
+  DRIVE_PITCH: 60,
+  // MapLibre zoom: closer in town, further out at highway speed (m/s).
+  DRIVE_ZOOM_SLOW: 17.2,
+  DRIVE_ZOOM_FAST: 15.4,
+  DRIVE_SPEED_SLOW: 6,
+  DRIVE_SPEED_FAST: 30,
+  // The car sits this share of the map's height below the top padding, so
+  // most of the screen is the road ahead.
+  DRIVE_AHEAD: 0.5,
+  DRIVE_EASE_MS: 900,
 
   trip: null,
   line: [],
@@ -61,6 +78,8 @@ const Navigate = {
   // The public view (viewer.js) when it is driving: { drive(), leave() }.
   // There is no planner or router behind it, so no rerouting.
   host: null,
+  gl: null,
+  glLoading: null,
 
   init() {
     this.map = null;
@@ -82,6 +101,9 @@ const Navigate = {
       this.setOrientation( mode );
     } );
     this.renderOrientation();
+    Dom.get( "nav-view" ).addEventListener( "click" , () => this.setView( this.driveOn() ? "map" : "drive" ) );
+    this.renderView();
+    Basemap.listen( () => this.restyleDrive() );
     window.addEventListener( "compass" , () => this.onCompass() );
     Dom.get( "nav-offline" ).addEventListener( "click" , () => { if ( this.trip ) Offline.open( this.trip , { savedId: this.trip.saved_id || null } ); } );
     // Signal back after a reroute that could not happen: try it now.
@@ -98,7 +120,7 @@ const Navigate = {
     full.addEventListener( "click" , () => this.toggleFullscreen() );
     [ "fullscreenchange" , "webkitfullscreenchange" ].forEach( ( name ) => document.addEventListener( name , () => {
       this.renderFullscreen();
-      if ( this.map ) window.setTimeout( () => this.map.invalidateSize() , 50 );
+      window.setTimeout( () => this.resizeMaps() , 50 );
     } ) );
     this.renderFullscreen();
     window.addEventListener( "gps" , ( event ) => { if ( this.active ) this.onFix( event.detail ); } );
@@ -107,7 +129,7 @@ const Navigate = {
       if ( event.detail.screen !== "navigate" ) return;
       this.show();
     } );
-    window.addEventListener( "resize" , () => { if ( this.map ) this.map.invalidateSize(); } );
+    window.addEventListener( "resize" , () => this.resizeMaps() );
     document.addEventListener( "visibilitychange" , () => {
       if ( !document.hidden && this.active ) this.keepAwake();
     } );
@@ -147,6 +169,7 @@ const Navigate = {
     this.timeline();
     this.active = true;
     this.drawn = false;
+    this.driveZoom = null;
   },
 
   save() {
@@ -231,6 +254,8 @@ const Navigate = {
       return;
     }
     this.ensureMap();
+    this.renderView();
+    if ( this.driveOn() ) this.ensureDrive();
     Basemap.watchOffline( true , this.trip && this.trip.offline_source );
     window.setTimeout( () => {
       this.map.invalidateSize();
@@ -289,17 +314,24 @@ const Navigate = {
       } ) );
     } );
     if ( this.line.length > 1 ) this.map.fitBounds( L.latLngBounds( this.line ) , { padding: [ 30 , 30 ] , maxZoom: 16 } );
+    this.drawDrive();
     this.renderSteps();
   },
 
   // The part already driven, faded, so the line ahead stands out.
   drawDone() {
     this.doneLayer.clearLayers();
-    if ( this.along <= 0 ) return;
+    const done = this.doneLine();
+    if ( done.length > 1 ) this.doneLayer.addLayer( L.polyline( done , { color: "#adb5bd" , weight: 8 , opacity: 1 , interactive: false } ) );
+    this.drawDriveDone();
+  },
+
+  doneLine() {
+    if ( this.along <= 0 ) return [];
     const upto = Geo.indexAt( this.cum , this.along );
     const done = this.line.slice( 0 , Math.max( 1 , upto ) );
     if ( this.at ) done.push( this.at );
-    if ( done.length > 1 ) this.doneLayer.addLayer( L.polyline( done , { color: "#adb5bd" , weight: 8 , opacity: 1 , interactive: false } ) );
+    return done;
   },
 
   render() {
@@ -336,9 +368,10 @@ const Navigate = {
   },
 
   renderSteps() {
-    const items = this.steps.map( ( step ) => Dom.el( "li" , {
+    const items = this.steps.map( ( step , index ) => Dom.el( "li" , {
       class: "list-group-item d-flex align-items-center gap-3",
       children: [
+        Dom.el( "span" , { class: "nav-step-num" , text: String( index + 1 ) } ),
         Dom.el( "i" , { class: "bi " + this.icon( step ) + " fs-4" , attrs: { "aria-hidden": "true" } } ),
         Dom.el( "span" , { class: "me-auto" , text: this.instruction( step ) } ),
         step.meters > 0 ? Dom.el( "span" , { class: "small text-nowrap" , text: Format.distance( step.meters ) } ) : null,
@@ -428,6 +461,10 @@ const Navigate = {
   // Keep the car in view: north-up centres it; heading-up turns the map so
   // the way ahead is up and puts the car below the middle.
   follow( fix , animate ) {
+    if ( this.driveOn() ) {
+      this.driveFollow( fix , animate );
+      return;
+    }
     if ( !this.following || !this.map ) return;
     const zoom = Math.max( this.map.getZoom() , 16 );
     if ( this.orientation() !== "heading" ) {
@@ -456,6 +493,200 @@ const Navigate = {
     return compass === null ? fix : Object.assign( {} , fix , { heading: compass , speed: this.HEADING_MIN_SPEED } );
   },
 
+  // --- drive view ----------------------------------------------------------------------
+
+  driveOn() {
+    return window.localStorage.getItem( this.VIEW ) === "drive";
+  },
+
+  setView( mode ) {
+    window.localStorage.setItem( this.VIEW , mode === "drive" ? "drive" : "map" );
+    this.renderView();
+    if ( !this.active ) return;
+    this.following = true;
+    this.renderRecenter();
+    if ( mode === "drive" ) {
+      this.askCompass();
+      this.ensureDrive().then( () => {
+        if ( !this.gl || !this.driveOn() ) return;
+        this.gl.resize();
+        this.follow( Gps.last && Date.now() - Gps.last.time < 15000 ? Gps.last : this.startFix() );
+      } );
+      return;
+    }
+    if ( !this.map ) return;
+    this.map.invalidateSize();
+    if ( Gps.last ) {
+      this.follow( Gps.last );
+      this.me.update( this.dotFix( Gps.last ) );
+    }
+  },
+
+  renderView() {
+    const drive = this.driveOn();
+    const button = Dom.get( "nav-view" );
+    button.setAttribute( "aria-pressed" , String( drive ) );
+    button.classList.toggle( "active" , drive );
+    button.querySelector( "i" ).className = "bi " + ( drive ? "bi-badge-3d-fill" : "bi-badge-3d" );
+    const label = I18n.get( "navigate.drive_view" );
+    button.setAttribute( "aria-label" , label );
+    button.title = label;
+    // The drive view is always heading-up: the north-up toggle is the flat map's.
+    Dom.show( Dom.get( "nav-orient" ) , !drive );
+    Dom.show( Dom.get( "nav-drive" ) , drive && this.active );
+  },
+
+  resizeMaps() {
+    if ( this.map ) this.map.invalidateSize();
+    if ( this.gl ) this.gl.resize();
+  },
+
+  // Where the drive view looks before there is a fix: the start, facing along the line.
+  startFix() {
+    const first = this.at || this.line[ 0 ];
+    return first ? { lat: first[ 0 ] , lon: first[ 1 ] , heading: null , speed: null , accuracy: 0 , time: Date.now() } : null;
+  },
+
+  ensureDrive() {
+    if ( this.gl ) return Promise.resolve();
+    if ( this.glLoading ) return this.glLoading;
+    this.glLoading = Basemap.glStyle().then( ( style ) => {
+      this.glKey = Basemap.glKey();
+      const start = this.startFix() || { lat: 40.3 , lon: -82.8 };
+      const gl = new maplibregl.Map( {
+        container: "nav-drive",
+        style: style,
+        center: [ start.lon , start.lat ],
+        zoom: this.DRIVE_ZOOM_SLOW,
+        pitch: this.DRIVE_PITCH,
+        maxPitch: 70,
+        bearing: this.headingOf( null ),
+        attributionControl: { compact: true },
+        // Turned and tilted by the car only; dragging and zooming by hand still work.
+        dragRotate: false,
+        pitchWithRotate: false,
+        touchPitch: false,
+        keyboard: false,
+        fadeDuration: 0,
+      } );
+      gl.touchZoomRotate.disableRotation();
+      gl.on( "style.load" , () => this.driveLayers() );
+      gl.on( "dragstart" , () => { this.following = false; this.renderRecenter(); } );
+      gl.on( "error" , ( event ) => { if ( event && event.tile ) Basemap.tileFailed(); } );
+      this.gl = gl;
+      const car = document.createElement( "div" );
+      car.className = "nav-drive-car";
+      car.innerHTML = "<svg viewBox=\"0 0 40 40\" width=\"40\" height=\"40\" aria-hidden=\"true\"><path d=\"M20 3 L35 35 L20 27 L5 35 Z\" fill=\"#0d6efd\" stroke=\"#fff\" stroke-width=\"3\" stroke-linejoin=\"round\"/></svg>";
+      this.glCar = new maplibregl.Marker( { element: car , rotationAlignment: "map" , pitchAlignment: "map" } )
+        .setLngLat( [ start.lon , start.lat ] )
+        .setRotation( this.headingOf( null ) )
+        .addTo( gl );
+      this.glPins = [];
+      this.drawDrive();
+    } ).catch( () => {
+      this.glLoading = null;
+      Dom.toast( I18n.get( "navigate.drive_failed" ) , "error" );
+      this.setView( "map" );
+    } );
+    return this.glLoading;
+  },
+
+  // A new picture (labels, map source, no signal): the drive map follows.
+  restyleDrive() {
+    if ( !this.gl || Basemap.glKey() === this.glKey ) return;
+    const key = Basemap.glKey();
+    Basemap.glStyle().then( ( style ) => {
+      if ( !this.gl || Basemap.glKey() !== key ) return;
+      this.glKey = key;
+      // style.load then puts the route back (driveLayers).
+      this.gl.setStyle( style , { diff: false } );
+    } ).catch( () => {} );
+  },
+
+  // The route's sources and layers, on top of the map's own (after every style load).
+  driveLayers() {
+    const gl = this.gl;
+    if ( !gl || gl.getSource( "nav-route" ) ) return;
+    const styles = getComputedStyle( document.documentElement );
+    const back = styles.getPropertyValue( "--plan-back" ).trim() || "#198754";
+    const main = styles.getPropertyValue( "--plan-main" ).trim() || "#dc3545";
+    const fastest = styles.getPropertyValue( "--plan-fastest" ).trim() || "#6c757d";
+    const empty = { type: "FeatureCollection" , features: [] };
+    [ "nav-others" , "nav-route" , "nav-done" ].forEach( ( id ) => gl.addSource( id , { type: "geojson" , data: empty } ) );
+    const width = ( low , high ) => [ "interpolate" , [ "exponential" , 1.5 ] , [ "zoom" ] , 10 , low , 18 , high ];
+    const round = { "line-cap": "round" , "line-join": "round" };
+    gl.addLayer( { id: "nav-others" , type: "line" , source: "nav-others" , layout: round ,
+      paint: { "line-color": fastest , "line-width": width( 2 , 7 ) , "line-opacity": 0.6 , "line-dasharray": [ 1.5 , 2 ] } } );
+    gl.addLayer( { id: "nav-route-casing" , type: "line" , source: "nav-route" , layout: round ,
+      paint: { "line-color": "#ffffff" , "line-width": width( 6 , 22 ) , "line-opacity": 0.9 } } );
+    gl.addLayer( { id: "nav-route" , type: "line" , source: "nav-route" , layout: round ,
+      paint: { "line-color": [ "case" , [ "get" , "main" ] , main , back ] , "line-width": width( 4 , 15 ) , "line-opacity": 0.95 } } );
+    gl.addLayer( { id: "nav-done" , type: "line" , source: "nav-done" , layout: round ,
+      paint: { "line-color": "#adb5bd" , "line-width": width( 5 , 17 ) } } );
+    // Tilted, a city's 3D buildings would hide the road: see through them.
+    gl.getStyle().layers.filter( ( layer ) => layer.type === "fill-extrusion" )
+      .forEach( ( layer ) => gl.setPaintProperty( layer.id , "fill-extrusion-opacity" , 0.45 ) );
+    this.drawDrive();
+  },
+
+  drawDrive() {
+    const gl = this.gl;
+    if ( !gl || !this.trip ) return;
+    const lonLat = ( coords ) => coords.map( ( point ) => [ point[ 1 ] , point[ 0 ] ] );
+    const others = gl.getSource( "nav-others" );
+    const route = gl.getSource( "nav-route" );
+    if ( others && route ) {
+      others.setData( { type: "FeatureCollection" , features: ( this.trip.others || [] ).flatMap( ( other ) => other.runs.map( ( run ) => (
+        { type: "Feature" , properties: {} , geometry: { type: "LineString" , coordinates: lonLat( run.coords ) } } ) ) ) } );
+      route.setData( { type: "FeatureCollection" , features: this.trip.route.runs.map( ( run ) => (
+        { type: "Feature" , properties: { main: Boolean( run.main ) } , geometry: { type: "LineString" , coordinates: lonLat( run.coords ) } } ) ) } );
+    }
+    ( this.glPins || [] ).forEach( ( pin ) => pin.remove() );
+    const pins = this.steps.filter( ( step ) => step.type === "waypoint" || step.type === "arrive" );
+    this.glPins = pins.map( ( step , index ) => {
+      const end = step.type === "arrive";
+      const element = document.createElement( "div" );
+      element.className = "plan-pin nav-drive-pin " + ( end ? "plan-pin-end" : "plan-pin-via" );
+      element.appendChild( Dom.el( "span" , { text: end ? "B" : String( index + 1 ) } ) );
+      return new maplibregl.Marker( { element: element } ).setLngLat( [ step.lon , step.lat ] ).addTo( gl );
+    } );
+    this.drawDriveDone();
+  },
+
+  drawDriveDone() {
+    const source = this.gl && this.gl.getSource( "nav-done" );
+    if ( !source ) return;
+    const done = this.doneLine();
+    source.setData( done.length > 1
+      ? { type: "Feature" , properties: {} , geometry: { type: "LineString" , coordinates: done.map( ( point ) => [ point[ 1 ] , point[ 0 ] ] ) } }
+      : { type: "FeatureCollection" , features: [] } );
+  },
+
+  // The car stays low in the middle, the way ahead up the screen; the camera
+  // drifts to the next fix rather than jumping, and pulls back with speed.
+  driveFollow( fix , animate ) {
+    if ( !this.gl || !fix ) return;
+    const heading = this.headingOf( fix );
+    this.bearing = heading;
+    this.glCar.setLngLat( [ fix.lon , fix.lat ] ).setRotation( heading );
+    if ( !this.following ) return;
+    const speed = typeof fix.speed === "number" ? fix.speed : 0;
+    const share = Math.min( 1 , Math.max( 0 , ( speed - this.DRIVE_SPEED_SLOW ) / ( this.DRIVE_SPEED_FAST - this.DRIVE_SPEED_SLOW ) ) );
+    const target = this.DRIVE_ZOOM_SLOW + ( this.DRIVE_ZOOM_FAST - this.DRIVE_ZOOM_SLOW ) * share;
+    this.driveZoom = this.driveZoom === null || this.driveZoom === undefined ? target : this.driveZoom + ( target - this.driveZoom ) * 0.25;
+    const height = this.gl.getContainer().clientHeight;
+    this.gl.easeTo( {
+      center: [ fix.lon , fix.lat ],
+      bearing: heading,
+      pitch: this.DRIVE_PITCH,
+      zoom: this.driveZoom,
+      padding: { top: Math.round( height * this.DRIVE_AHEAD ) , bottom: 0 , left: 0 , right: 0 },
+      duration: animate ? this.DRIVE_EASE_MS : 0,
+      easing: ( t ) => t,
+      essential: true,
+    } );
+  },
+
   // --- compass and fullscreen ---------------------------------------------------------
 
   askCompass() {
@@ -473,7 +704,7 @@ const Navigate = {
     if ( now - ( this.compassAt || 0 ) < this.COMPASS_MS ) return;
     const heading = Compass.fresh();
     if ( heading === null ) return;
-    if ( this.orientation() === "heading" && this.following ) {
+    if ( this.driveOn() || ( this.orientation() === "heading" && this.following ) ) {
       if ( Math.abs( ( heading - this.bearing + 540 ) % 360 - 180 ) < this.COMPASS_TURN_DEG ) return;
       this.follow( Gps.last );
     }
