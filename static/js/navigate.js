@@ -14,7 +14,8 @@
 // once every REROUTE_MS. Turns are spoken (speechSynthesis) unless muted, and
 // the screen is kept awake (Wake Lock) while driving. Stopped or crawling,
 // the phone's compass (compass.js) says which way is ahead; the screen can go
-// fullscreen where the browser allows it.
+// fullscreen: the browser's own where it allows it, else (iPhone Safari) the
+// panel is laid over the whole page instead (.nav-full).
 //
 // Drive view (a toggle, kept per device) swaps the flat map for a tilted,
 // heading-up one that follows the car like a car's own GPS: a MapLibre map of
@@ -116,7 +117,6 @@ const Navigate = {
     } );
     window.addEventListener( "offline" , () => this.renderOffline() );
     const full = Dom.get( "nav-fullscreen" );
-    Dom.show( full , this.canFullscreen() );
     full.addEventListener( "click" , () => this.toggleFullscreen() );
     [ "fullscreenchange" , "webkitfullscreenchange" ].forEach( ( name ) => document.addEventListener( name , () => {
       this.renderFullscreen();
@@ -198,7 +198,7 @@ const Navigate = {
     Compass.stop();
     Basemap.watchOffline( false );
     this.pendingReroute = false;
-    if ( this.fullscreenElement() ) this.toggleFullscreen();
+    if ( this.fullscreenOn() ) this.toggleFullscreen();
     if ( window.speechSynthesis ) window.speechSynthesis.cancel();
     this.release();
     this.render();
@@ -720,19 +720,40 @@ const Navigate = {
     return Boolean( document.fullscreenEnabled || document.webkitFullscreenEnabled );
   },
 
+  // Either the browser's fullscreen or the in-page stand-in (.nav-full).
+  fullscreenOn() {
+    return Boolean( this.fullscreenElement() ) || Dom.get( "navigate-panel" ).classList.contains( "nav-full" );
+  },
+
   toggleFullscreen() {
     const panel = Dom.get( "navigate-panel" );
+    if ( panel.classList.contains( "nav-full" ) ) {
+      this.setPageFull( false );
+      return;
+    }
     if ( this.fullscreenElement() ) {
       const leave = document.exitFullscreen || document.webkitExitFullscreen;
       if ( leave ) Promise.resolve( leave.call( document ) ).catch( () => {} );
       return;
     }
-    const enter = panel.requestFullscreen || panel.webkitRequestFullscreen;
-    if ( enter ) Promise.resolve( enter.call( panel ) ).catch( () => {} );
+    const enter = this.canFullscreen() && ( panel.requestFullscreen || panel.webkitRequestFullscreen );
+    if ( !enter ) {
+      this.setPageFull( true );
+      return;
+    }
+    // Refused (no user gesture, a policy): the in-page stand-in instead.
+    Promise.resolve( enter.call( panel ) ).catch( () => this.setPageFull( true ) );
+  },
+
+  setPageFull( on ) {
+    Dom.get( "navigate-panel" ).classList.toggle( "nav-full" , on );
+    document.documentElement.classList.toggle( "nav-full-page" , on );
+    this.renderFullscreen();
+    window.setTimeout( () => this.resizeMaps() , 50 );
   },
 
   renderFullscreen() {
-    const on = Boolean( this.fullscreenElement() );
+    const on = this.fullscreenOn();
     const button = Dom.get( "nav-fullscreen" );
     button.querySelector( "i" ).className = "bi " + ( on ? "bi-fullscreen-exit" : "bi-fullscreen" );
     const label = I18n.get( on ? "navigate.exit_fullscreen" : "navigate.fullscreen" );

@@ -214,6 +214,10 @@ const Basemap = {
         // same-origin), but OpenStreetMap's tile servers block requests that
         // carry none. The tiles alone send the site's origin, never a path.
         referrerPolicy: "strict-origin-when-cross-origin",
+        // The page sends Cross-Origin-Embedder-Policy: require-corp, so an
+        // image from another site loads only as a CORS request (OpenStreetMap
+        // answers access-control-allow-origin: *); a plain <img> is blocked.
+        crossOrigin: "anonymous",
         attribution: I18n.get( "plan.map_attribution" ),
       } );
       layer.on( "tileerror" , () => this.tileFailed() );
