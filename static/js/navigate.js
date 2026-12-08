@@ -231,7 +231,7 @@ const Navigate = {
       return;
     }
     this.ensureMap();
-    Basemap.watchOffline( true );
+    Basemap.watchOffline( true , this.trip && this.trip.offline_source );
     window.setTimeout( () => {
       this.map.invalidateSize();
       if ( !this.drawn ) this.drawTrip();

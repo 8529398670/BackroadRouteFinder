@@ -65,6 +65,7 @@ from app.routes import (
     shortcuts,
     team,
     themes,
+    tiles,
     two_factor,
 )
 from app.routes.api_keys import RequireAPIKeys
@@ -129,6 +130,7 @@ MODULES = [
     shortcuts,
     team,
     themes,
+    tiles,
     two_factor,
 ]
 
@@ -254,6 +256,8 @@ def build_routes(static_server: StaticServer, live_reload: Watcher | None = None
         # The icons, the manifest and /js/brand.js, worked out from app.name,
         # app.accent and app.initials (app/routes/brand.py).
         *brand.routes(static_server.root),
+        # The map from this server, for those who pick it (app/routes/tiles.py).
+        *tiles.routes(),
         # Any other /api/ path is a JSON 404, never the app page.
         Route("/api/{rest:path}", meta.unknown_api),
         # Catch-all static serving. Must stay last -- it matches every

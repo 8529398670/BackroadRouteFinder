@@ -34,6 +34,7 @@ from app.models import provider_keys
 from app.routes import build_routes
 from app.routing import files as map_files
 from app.routing import maps as map_set
+from app.routing import tiles as map_tiles
 from app.routing.tasks import Runner as MapTasks
 
 # How often config.yaml is checked for edits made outside the Settings screen.
@@ -152,6 +153,11 @@ def build_app(
     # map, before maps were per area) gets one, in the background.
     if map_set.can_build():
         map_set.queue_area_builds(app.state.map_tasks, app.state.maps, cfg)
+    # Map tiles from this server (optional, app/routing/tiles.py): served
+    # from whatever was cut, and cut for areas that have none yet.
+    app.state.tiles = map_tiles.TileSet(map_files.mapdata_dir(cfg))
+    app.state.tiles.rescan()
+    map_set.queue_missing_tiles(app.state.map_tasks, app.state.maps, app.state.tiles, cfg)
     return app
 
 

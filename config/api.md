@@ -2390,6 +2390,7 @@ Accounts matching a name
 | POST | [`/api/owner/mapdata/cancel`](#post-apiownermapdatacancel) | Stop the map task | browser session only, the owner |
 | POST | [`/api/owner/mapdata/delete`](#post-apiownermapdatadelete) | Delete a map file | browser session only, the owner |
 | POST | [`/api/owner/mapdata/run`](#post-apiownermapdatarun) | Download and build maps | browser session only, the owner |
+| POST | [`/api/owner/mapdata/tiles`](#post-apiownermapdatatiles) | Cut map tiles | browser session only, the owner |
 | GET | [`/api/owner/portal`](#get-apiownerportal) | ProjectPortal's accounts | browser session only, the owner |
 | POST | [`/api/owner/portal/connect`](#post-apiownerportalconnect) | Connect ProjectPortal | browser session only, the owner |
 | POST | [`/api/owner/portal/disconnect`](#post-apiownerportaldisconnect) | Disconnect ProjectPortal | browser session only, the owner |
@@ -2647,14 +2648,17 @@ The maps built so far (which are open now), the extracts downloaded, every US st
 |---|---|---|---|---|
 | `areas` | array of [`MapArea`](#maparea) | yes |  | The US states. |
 | `can_build` | boolean | yes |  | Whether osmium is installed here, which building needs. |
+| `can_build_tiles` | boolean | no |  | Whether the pmtiles command, which cutting map tiles needs, is installed here. |
 | `countries` | array of [`MapArea`](#maparea) | yes |  | Every other country, by continent then name. |
 | `disk_free_bytes` | integer | yes |  |  |
 | `folder` | string | yes |  |  |
 | `graphs` | array of [`MapGraph`](#mapgraph) | yes |  |  |
 | `memory_bytes` | integer | yes |  | This machine's memory, 0 when unknown. |
 | `task` | [`MapTask`](#maptask) or null | yes |  |  |
+| `tiles_enabled` | boolean | no |  | routing.tiles_enabled: map tiles are cut for each area built. |
 | `us` | [`MapArea`](#maparea) | yes |  |  |
 | `waiting` | array of [`MapTaskWaiting`](#maptaskwaiting) | yes |  | Tasks queued behind the one running, in order. |
+| `world_tiles` | [`MapTiles`](#maptiles) or null | no |  | The zoomed-out world every map shares, when cut. |
 
 ### POST /api/owner/mapdata/cancel
 
@@ -2680,20 +2684,23 @@ Stops the download or build running now, or takes a waiting one off the queue (i
 |---|---|---|---|---|
 | `areas` | array of [`MapArea`](#maparea) | yes |  | The US states. |
 | `can_build` | boolean | yes |  | Whether osmium is installed here, which building needs. |
+| `can_build_tiles` | boolean | no |  | Whether the pmtiles command, which cutting map tiles needs, is installed here. |
 | `countries` | array of [`MapArea`](#maparea) | yes |  | Every other country, by continent then name. |
 | `disk_free_bytes` | integer | yes |  |  |
 | `folder` | string | yes |  |  |
 | `graphs` | array of [`MapGraph`](#mapgraph) | yes |  |  |
 | `memory_bytes` | integer | yes |  | This machine's memory, 0 when unknown. |
 | `task` | [`MapTask`](#maptask) or null | yes |  |  |
+| `tiles_enabled` | boolean | no |  | routing.tiles_enabled: map tiles are cut for each area built. |
 | `us` | [`MapArea`](#maparea) | yes |  |  |
 | `waiting` | array of [`MapTaskWaiting`](#maptaskwaiting) | yes |  | Tasks queued behind the one running, in order. |
+| `world_tiles` | [`MapTiles`](#maptiles) or null | no |  | The zoomed-out world every map shares, when cut. |
 
 ### POST /api/owner/mapdata/delete
 
 Delete a map file
 
-Deletes a downloaded extract or a built map to free disk space. A joined map is built again when a trip needs it; an area's own map at the server's next start while its extract is still downloaded.
+Deletes a downloaded extract, a built map or an area's map tiles to free disk space. A joined map is built again when a trip needs it; an area's own map at the server's next start while its extract is still downloaded.
 
 |  |  |
 |---|---|
@@ -2705,7 +2712,7 @@ Deletes a downloaded extract or a built map to free disk space. A joined map is 
 | Field | Type | Required | Limits | Description |
 |---|---|---|---|---|
 | `csrf_token` | string | no |  | From GET /api/me. Browser sessions only. |
-| `kind` | string | yes |  | extract (a downloaded .osm.pbf) or map (a built map). |
+| `kind` | string | yes |  | extract (a downloaded .osm.pbf), map (a built map) or tiles (an area's map tiles, or world's). |
 | `name` | string | yes |  | The area's slug, or the map's name. |
 
 **Reply 200**: Success
@@ -2714,14 +2721,17 @@ Deletes a downloaded extract or a built map to free disk space. A joined map is 
 |---|---|---|---|---|
 | `areas` | array of [`MapArea`](#maparea) | yes |  | The US states. |
 | `can_build` | boolean | yes |  | Whether osmium is installed here, which building needs. |
+| `can_build_tiles` | boolean | no |  | Whether the pmtiles command, which cutting map tiles needs, is installed here. |
 | `countries` | array of [`MapArea`](#maparea) | yes |  | Every other country, by continent then name. |
 | `disk_free_bytes` | integer | yes |  |  |
 | `folder` | string | yes |  |  |
 | `graphs` | array of [`MapGraph`](#mapgraph) | yes |  |  |
 | `memory_bytes` | integer | yes |  | This machine's memory, 0 when unknown. |
 | `task` | [`MapTask`](#maptask) or null | yes |  |  |
+| `tiles_enabled` | boolean | no |  | routing.tiles_enabled: map tiles are cut for each area built. |
 | `us` | [`MapArea`](#maparea) | yes |  |  |
 | `waiting` | array of [`MapTaskWaiting`](#maptaskwaiting) | yes |  | Tasks queued behind the one running, in order. |
+| `world_tiles` | [`MapTiles`](#maptiles) or null | no |  | The zoomed-out world every map shares, when cut. |
 
 ### POST /api/owner/mapdata/run
 
@@ -2750,14 +2760,54 @@ Downloads the areas' extracts from Geofabrik (missing ones, all, or none), then 
 |---|---|---|---|---|
 | `areas` | array of [`MapArea`](#maparea) | yes |  | The US states. |
 | `can_build` | boolean | yes |  | Whether osmium is installed here, which building needs. |
+| `can_build_tiles` | boolean | no |  | Whether the pmtiles command, which cutting map tiles needs, is installed here. |
 | `countries` | array of [`MapArea`](#maparea) | yes |  | Every other country, by continent then name. |
 | `disk_free_bytes` | integer | yes |  |  |
 | `folder` | string | yes |  |  |
 | `graphs` | array of [`MapGraph`](#mapgraph) | yes |  |  |
 | `memory_bytes` | integer | yes |  | This machine's memory, 0 when unknown. |
 | `task` | [`MapTask`](#maptask) or null | yes |  |  |
+| `tiles_enabled` | boolean | no |  | routing.tiles_enabled: map tiles are cut for each area built. |
 | `us` | [`MapArea`](#maparea) | yes |  |  |
 | `waiting` | array of [`MapTaskWaiting`](#maptaskwaiting) | yes |  | Tasks queued behind the one running, in order. |
+| `world_tiles` | [`MapTiles`](#maptiles) or null | no |  | The zoomed-out world every map shares, when cut. |
+
+### POST /api/owner/mapdata/tiles
+
+Cut map tiles
+
+Cuts the areas' map tiles out of Protomaps' planet build (only those without, or all with again), plus the zoomed-out world and the map's fonts when missing, for anyone who picks the map from this server. Needs the pmtiles command. Runs in the background like a build.
+
+|  |  |
+|---|---|
+| Who may call | browser session only, the owner |
+| Errors | 400, 403, 404, 429, 503 |
+
+**Request body**
+
+| Field | Type | Required | Limits | Description |
+|---|---|---|---|---|
+| `again` | boolean | no |  | Cut areas that already have tiles again, from the newest planet build. |
+| `areas` | array of string | yes |  |  |
+| `csrf_token` | string | no |  | From GET /api/me. Browser sessions only. |
+
+**Reply 200**: Success
+
+| Field | Type | Required | Limits | Description |
+|---|---|---|---|---|
+| `areas` | array of [`MapArea`](#maparea) | yes |  | The US states. |
+| `can_build` | boolean | yes |  | Whether osmium is installed here, which building needs. |
+| `can_build_tiles` | boolean | no |  | Whether the pmtiles command, which cutting map tiles needs, is installed here. |
+| `countries` | array of [`MapArea`](#maparea) | yes |  | Every other country, by continent then name. |
+| `disk_free_bytes` | integer | yes |  |  |
+| `folder` | string | yes |  |  |
+| `graphs` | array of [`MapGraph`](#mapgraph) | yes |  |  |
+| `memory_bytes` | integer | yes |  | This machine's memory, 0 when unknown. |
+| `task` | [`MapTask`](#maptask) or null | yes |  |  |
+| `tiles_enabled` | boolean | no |  | routing.tiles_enabled: map tiles are cut for each area built. |
+| `us` | [`MapArea`](#maparea) | yes |  |  |
+| `waiting` | array of [`MapTaskWaiting`](#maptaskwaiting) | yes |  | Tasks queued behind the one running, in order. |
+| `world_tiles` | [`MapTiles`](#maptiles) or null | no |  | The zoomed-out world every map shares, when cut. |
 
 ### GET /api/owner/portal
 
@@ -3141,6 +3191,7 @@ Can the server do real work
 |---|---|---|---|
 | GET | [`/api/geocode`](#get-apigeocode) | Search for a place | browser session or API key, anyone signed in |
 | POST | [`/api/planner/map-labels`](#post-apiplannermap-labels) | Change your map's labels | browser session or API key, anyone signed in |
+| POST | [`/api/planner/map-source`](#post-apiplannermap-source) | Change where your map comes from | browser session or API key, anyone signed in |
 | GET | [`/api/planner/places`](#get-apiplannerplaces) | Your recent places | browser session or API key, anyone signed in |
 | POST | [`/api/planner/places`](#post-apiplannerplaces) | Remember recent places | browser session or API key, anyone signed in |
 | POST | [`/api/planner/places/clear`](#post-apiplannerplacesclear) | Forget your recent places | browser session or API key, anyone signed in |
@@ -3191,6 +3242,31 @@ Saves map_labels alone; the rest of your planner defaults stay as they are (the 
 |---|---|---|---|---|
 | `csrf_token` | string | no |  | From GET /api/me. Browser sessions only. |
 | `map_labels` | string | yes | one of `local`, `english` | local: names as OpenStreetMap's map prints them; english: Latin/English names above the local ones, and place search in English. |
+
+**Reply 200**: Success
+
+| Field | Type | Required | Limits | Description |
+|---|---|---|---|---|
+| `prefs` | [`PlannerPrefs`](#plannerprefs) | yes |  |  |
+| `saved` | boolean | yes |  | False while these are the server's defaults, not your own. |
+
+### POST /api/planner/map-source
+
+Change where your map comes from
+
+Saves map_source alone: the public map servers, or this server's own map tiles. The rest of your planner defaults stay as they are.
+
+|  |  |
+|---|---|
+| Who may call | browser session or API key, anyone signed in |
+| Errors | 400, 401, 403, 429, 503 |
+
+**Request body**
+
+| Field | Type | Required | Limits | Description |
+|---|---|---|---|---|
+| `csrf_token` | string | no |  | From GET /api/me. Browser sessions only. |
+| `map_source` | string | yes | one of `public`, `self` | public: the map from OpenStreetMap's and OpenFreeMap's tile servers; self: the map from this server's own tiles, when the owner has cut them (/tiles/tiles.json). |
 
 **Reply 200**: Success
 
@@ -3307,6 +3383,7 @@ Save how the planner opens for you. Send the whole set; a loop setting or road_f
 | `loop_reuse` | number or null | no | 1 to 10 |  |
 | `loop_unit` | string or null | no | one of `mi`, `min` |  |
 | `map_labels` | string or null | no | one of `local`, `english` | local: names as OpenStreetMap's map prints them; english: Latin/English names above the local ones, and place search in English. |
+| `map_source` | string or null | no | one of `public`, `self` | public: the map from OpenStreetMap's and OpenFreeMap's tile servers; self: the map from this server's own tiles, when the owner has cut them (/tiles/tiles.json). |
 | `off_map_engines` | boolean | no | default `true` |  |
 | `penalty` | number | yes | 1 to 100 | How many times over a minute on a main road counts. 1 is the plain fastest route. |
 | `road_factors` | map of number or null | no |  | Avoid strengths of their own, by road type: how many times over a minute on that type counts when its rule is avoid (unpaved: 2 makes gravel count double however high the penalty). Types left out count the penalty. Left out altogether: the defaults in GET /api/routing/status. |
@@ -4088,6 +4165,7 @@ One of these:
 | `open` | boolean | yes |  | Opened now: a route used it lately. |
 | `region` | string | yes |  |  |
 | `segments` | integer | no |  |  |
+| `tiles` | [`MapTiles`](#maptiles) or null | no |  | An area map's own map tiles, when cut (joined maps use their areas'). |
 
 ### MapTask
 
@@ -4108,6 +4186,15 @@ One of these:
 |---|---|---|---|---|
 | `id` | integer | yes |  |  |
 | `title` | string | yes |  |  |
+
+### MapTiles
+
+| Field | Type | Required | Limits | Description |
+|---|---|---|---|---|
+| `built_at` | string | no |  |  |
+| `bytes` | integer | yes |  |  |
+| `max_zoom` | integer | no |  |  |
+| `planet` | string | no |  | The Protomaps planet build they were cut from, YYYYMMDD. |
 
 ### Me
 
@@ -4245,6 +4332,7 @@ One of these:
 | `loop_reuse` | number | no | 1 to 10; default `3` |  |
 | `loop_unit` | string | no | one of `mi`, `min`; default `mi` |  |
 | `map_labels` | string | no | one of `local`, `english`; default `local` | local: names as OpenStreetMap's map prints them; english: Latin/English names above the local ones, and place search in English. |
+| `map_source` | string | no | one of `public`, `self`; default `public` | public: the map from OpenStreetMap's and OpenFreeMap's tile servers; self: the map from this server's own tiles, when the owner has cut them (/tiles/tiles.json). |
 | `off_map_engines` | boolean | no | default `true` | Off our map, plan with the other engines alone (PlanRoute.off_map=engines). |
 | `penalty` | number | no | 1 to 100; default `8` | How many times over a minute on a main road counts. 1 is the plain fastest route. |
 | `road_factors` | map of number | no |  | Avoid strengths of their own, by road type: how many times over a minute on that type counts when its rule is avoid (unpaved: 2 makes gravel count double however high the penalty). Types left out count the penalty. Left out altogether: the defaults in GET /api/routing/status. |

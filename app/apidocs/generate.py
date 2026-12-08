@@ -22,12 +22,14 @@ NOT_DOCUMENTED = {"/login/{credential:path}", "/join/{credential:path}", "/docs/
 
 def documented_routes(routes: list[Any]) -> list[tuple[str, str, Any]]:
     """A route table, less what is not an API, as (method, path, endpoint).
-    The icons and the manifest (app/routes/brand.py) are files, not API."""
-    from app.routes import brand
+    The icons and the manifest (app/routes/brand.py) and the map's own tiles
+    (app/routes/tiles.py) are files, not API."""
+    from app.routes import brand, tiles
 
     found = []
     for route in routes:
-        if not isinstance(route, Route) or route.path in NOT_DOCUMENTED or route.path in brand.PATHS:
+        if not isinstance(route, Route) or route.path in NOT_DOCUMENTED or route.path in brand.PATHS \
+                or route.path.startswith(tiles.PREFIX):
             continue
         for method in sorted(route.methods or ()):
             if method in ("GET", "POST", "DELETE"):

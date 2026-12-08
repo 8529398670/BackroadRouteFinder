@@ -25,7 +25,7 @@ from app.apidocs import Request as RequestType
 from app.core.logs import KIND_ADMIN
 from app.routes.helpers import Refused, get_config
 from app.routes.logs import audit
-from app.routing import files, regions
+from app.routing import files, regions, tiles
 from app.routing import maps as map_set
 from app.routing.tasks import Runner
 
@@ -49,6 +49,14 @@ class AreaInfo(Reply):
     group: Annotated[str, Meta(description="A country's continent, as Geofabrik groups them; empty for a US state.")] = ""
 
 
+class TilesInfo(Reply):
+    api_name: ClassVar[str] = "MapTiles"
+    bytes: int
+    planet: Annotated[str, Meta(description="The Protomaps planet build they were cut from, YYYYMMDD.")] = ""
+    built_at: str = ""
+    max_zoom: int = 0
+
+
 class GraphInfo(Reply):
     api_name: ClassVar[str] = "MapGraph"
     region: str
@@ -59,6 +67,7 @@ class GraphInfo(Reply):
     error: Annotated[str, Meta(description="Why it would not open, if it would not.")] = ""
     nodes: int = 0
     segments: int = 0
+    tiles: Annotated[TilesInfo | None, Meta(description="An area map's own map tiles, when cut (joined maps use their areas').")] = None
 
 
 class WaitingTask(Reply):
@@ -90,6 +99,9 @@ class MapDataReply(Reply):
     folder: str
     memory_bytes: Annotated[int, Meta(description="This machine's memory, 0 when unknown.")]
     disk_free_bytes: int
+    can_build_tiles: Annotated[bool, Meta(description="Whether the pmtiles command, which cutting map tiles needs, is installed here.")] = False
+    tiles_enabled: Annotated[bool, Meta(description="routing.tiles_enabled: map tiles are cut for each area built.")] = False
+    world_tiles: Annotated[TilesInfo | None, Meta(description="The zoomed-out world every map shares, when cut.")] = None
 
 
 def _iso(stamp: float) -> str:
@@ -112,6 +124,15 @@ def _maps(request: Request) -> map_set.MapSet:
 
 def _runner(request: Request) -> Runner:
     return request.app.state.map_tasks
+
+
+def _tiles(folder, name: str) -> TilesInfo | None:
+    found = _file(tiles.archive_path(folder, name))
+    if found is None:
+        return None
+    info = tiles.read_info(folder, name)
+    return TilesInfo(bytes=found.bytes, planet=str(info.get("planet", "")), built_at=str(info.get("built_at", "") or found.modified),
+                     max_zoom=int(info.get("max_zoom", 0) or 0))
 
 
 def _can_build() -> bool:
@@ -158,7 +179,8 @@ def _reply(request: Request) -> MapDataReply:
             continue
         graphs.append(GraphInfo(region=name, areas=info.areas, file=FileInfo(bytes=info.bytes, modified=_iso(modified)),
                                 kind=info.kind, open=name in opened, error=maps.errors.get(name, ""),
-                                nodes=info.nodes, segments=info.segments))
+                                nodes=info.nodes, segments=info.segments,
+                                tiles=_tiles(folder, info.areas[0]) if info.kind == "area" else None))
     runner = _runner(request)
     task = runner.task
     task_info = None
@@ -171,7 +193,9 @@ def _reply(request: Request) -> MapDataReply:
     except OSError:
         free = 0
     return MapDataReply(areas=areas, us=us, countries=countries, graphs=graphs, task=task_info, waiting=waiting, can_build=_can_build(),
-                        folder=str(folder), memory_bytes=_memory(), disk_free_bytes=free)
+                        folder=str(folder), memory_bytes=_memory(), disk_free_bytes=free,
+                        can_build_tiles=tiles.can_build(), tiles_enabled=cfg.file.routing.tiles_enabled,
+                        world_tiles=_tiles(folder, tiles.WORLD))
 
 
 @route(
@@ -233,8 +257,42 @@ def run_task(request: Request, body: RunMapTask) -> MapDataReply:
         (("join: " if body.join else "build: ") if builds else "") + names
     title = title[0].upper() + title[1:]
     task = map_set.queue_build(_runner(request), maps, title, steps)
+    # Map tiles for each area built on its own, as a task of their own after it.
+    if builds and not body.join and map_set.wants_tiles(cfg):
+        folder = files.mapdata_dir(cfg)
+        cut = [s for s in slugs if body.download == "all" or not tiles.archive_path(folder, s).is_file()]
+        if cut:
+            map_set.queue_tiles(_runner(request), request.app.state.tiles, cfg, cut)
     audit(request, KIND_ADMIN, "map data task started", {"areas": slugs, "download": fetch, "builds": len(builds),
                                                          "join": body.join, "queued": task.state == "waiting"})
+    return _reply(request)
+
+
+class CutTiles(RequestType):
+    areas: Slugs
+    again: Annotated[bool, Meta(description="Cut areas that already have tiles again, from the newest planet build.")] = False
+
+
+@route(
+    "POST /api/owner/mapdata/tiles", summary="Cut map tiles",
+    tag="Owner", role=OWNER, feature="settings", errors=(400,),
+    description="Cuts the areas' map tiles out of Protomaps' planet build (only those without, or all with again), "
+    "plus the zoomed-out world and the map's fonts when missing, for anyone who picks the map from this server. "
+    "Needs the pmtiles command. Runs in the background like a build.",
+)
+def cut_tiles(request: Request, body: CutTiles) -> MapDataReply:
+    cfg = get_config(request)
+    bad = [slug for slug in body.areas if not regions.valid(slug)]
+    if bad:
+        raise Refused(400, f"unknown area: {', '.join(bad)}", field="areas")
+    if not tiles.can_build():
+        raise Refused(400, "cutting map tiles needs the pmtiles command, which is not installed here (https://github.com/protomaps/go-pmtiles)")
+    folder = files.mapdata_dir(cfg)
+    slugs = [s for s in regions.normalized(body.areas) if body.again or not tiles.archive_path(folder, s).is_file()]
+    task = map_set.queue_tiles(_runner(request), request.app.state.tiles, cfg, slugs)
+    if task is None:
+        raise Refused(400, "nothing to do: every ticked area has its map tiles")
+    audit(request, KIND_ADMIN, "map tiles task started", {"areas": slugs, "queued": task.state == "waiting"})
     return _reply(request)
 
 
@@ -256,8 +314,8 @@ def cancel_task(request: Request, body: CancelTask) -> MapDataReply:
 
 
 class DeleteFile(RequestType):
-    kind: Annotated[str, Meta(pattern="^(extract|map)$", description="extract (a downloaded .osm.pbf) or map (a built map).",
-                              extra={"error": "kind must be extract or map"})]
+    kind: Annotated[str, Meta(pattern="^(extract|map|tiles)$", description="extract (a downloaded .osm.pbf), map (a built map) "
+                              "or tiles (an area's map tiles, or world's).", extra={"error": "kind must be extract, map or tiles"})]
     name: Annotated[str, Meta(pattern=r"^[a-z0-9][a-z0-9_+-]{0,127}$", description="The area's slug, or the map's name.",
                               extra={"error": "unknown file"})]
 
@@ -265,13 +323,21 @@ class DeleteFile(RequestType):
 @route(
     "POST /api/owner/mapdata/delete", summary="Delete a map file",
     tag="Owner", role=OWNER, feature="settings", errors=(404, 409),
-    description="Deletes a downloaded extract or a built map to free disk space. A joined map is built again "
+    description="Deletes a downloaded extract, a built map or an area's map tiles to free disk space. A joined map is built again "
     "when a trip needs it; an area's own map at the server's next start while its extract is still downloaded.",
 )
 def delete_file(request: Request, body: DeleteFile) -> MapDataReply:
     cfg = get_config(request)
     if _runner(request).busy():
         raise Refused(409, "wait for the map task to finish")
+    if body.kind == "tiles":
+        folder = files.mapdata_dir(cfg)
+        if not tiles.archive_path(folder, body.name).is_file():
+            raise Refused(404, "no such file")
+        tiles.remove_area(folder, body.name)
+        request.app.state.tiles.rescan()
+        audit(request, KIND_ADMIN, "map file deleted", {"kind": body.kind, "name": body.name})
+        return _reply(request)
     if body.kind == "map":
         path = files.graph_for(cfg, body.name)
     else:

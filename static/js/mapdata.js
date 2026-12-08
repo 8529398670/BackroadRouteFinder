@@ -64,6 +64,7 @@ const MapData = {
     this.renderTask();
     this.renderStates();
     this.renderGraphs();
+    this.renderTilesNotes();
     this.renderExtracts();
     this.schedule();
   },
@@ -334,7 +335,8 @@ const MapData = {
   },
 
   async remove( kind , name , label ) {
-    if ( !( await Dom.confirm( Format.fill( kind === "map" ? "mapdata.confirm_delete_map" : "mapdata.confirm_delete_extract" , { name: label } ) ) ) ) return;
+    const confirms = { map: "mapdata.confirm_delete_map" , tiles: "mapdata.confirm_delete_tiles" , extract: "mapdata.confirm_delete_extract" };
+    if ( !( await Dom.confirm( Format.fill( confirms[ kind ] , { name: label } ) ) ) ) return;
     try {
       this.data = await Api.post( "/api/owner/mapdata/delete" , { kind: kind , name: name } );
     } catch ( error ) {
@@ -343,6 +345,23 @@ const MapData = {
     }
     Dom.toast( Format.fill( "mapdata.deleted" , { name: label } ) , "ok" );
     this.render();
+  },
+
+  // Cut an area's map tiles, or (again) cut them anew.
+  async cutTiles( slug , again , label ) {
+    try {
+      this.data = await Api.post( "/api/owner/mapdata/tiles" , { areas: [ slug ] , again: again } );
+    } catch ( error ) {
+      App.showError( error.message );
+      return;
+    }
+    Dom.toast( Format.fill( "mapdata.tiles_queued" , { name: label } ) , "ok" );
+    this.render();
+  },
+
+  // "20250105" as "2025-01-05".
+  planet( text ) {
+    return /^\d{8}$/.test( text ) ? text.slice( 0 , 4 ) + "-" + text.slice( 4 , 6 ) + "-" + text.slice( 6 ) : text;
   },
 
   // --- built maps and downloaded extracts --------------------------------------
@@ -368,19 +387,56 @@ const MapData = {
         graph.open ? this.badge( "success" , I18n.get( "mapdata.open_badge" ) ) : null,
         graph.error ? this.badge( "danger" , I18n.get( "mapdata.broken_badge" ) ) : null,
       ].filter( Boolean );
+      const actions = [ del ];
+      let tilesLine = null;
+      if ( graph.kind === "area" ) {
+        const slug = graph.areas[ 0 ];
+        const t = graph.tiles;
+        tilesLine = Dom.el( "div" , { class: "small text-body-secondary" , text: t ? Format.fill( "mapdata.tiles_have" , {
+          size: this.bytes( t.bytes ) , planet: this.planet( t.planet ) , zoom: t.max_zoom } ) : I18n.get( "mapdata.tiles_none" ) } );
+        if ( this.data.can_build_tiles ) {
+          const cut = this.actionButton( "bi-grid-3x3" , t ? "mapdata.tiles_cut_again" : "mapdata.tiles_cut" , "secondary" , () => this.cutTiles( slug , Boolean( t ) , label ) );
+          cut.disabled = busy;
+          actions.unshift( cut );
+        }
+        if ( t ) {
+          const delTiles = this.actionButton( "bi-trash" , "mapdata.tiles_delete" , "danger" , () => this.remove( "tiles" , slug , label ) );
+          delTiles.disabled = busy;
+          actions.push( delTiles );
+        }
+      }
       return Dom.el( "tr" , { children: [
         Dom.el( "td" , { children: [
           Dom.el( "div" , { text: label } ),
+          tilesLine,
           Dom.el( "div" , { class: "d-flex flex-wrap gap-1 mt-1" , children: badges } ),
           graph.error ? Dom.el( "div" , { class: "small text-danger" , text: graph.error } ) : null,
         ].filter( Boolean ) } ),
         Dom.el( "td" , { class: "text-nowrap" , text: this.bytes( graph.file.bytes ) } ),
         Dom.el( "td" , { class: "text-nowrap" , text: this.when( graph.file.modified ) } ),
-        Dom.el( "td" , { children: [ Dom.el( "div" , { class: "d-flex flex-wrap gap-1" , children: [ del ] } ) ] } ),
+        Dom.el( "td" , { children: [ Dom.el( "div" , { class: "d-flex flex-wrap gap-1" , children: actions } ) ] } ),
       ] } );
     } );
     Dom.swap( table.querySelector( "tbody" ) , ...rows );
     if ( rows.length === 0 ) Pager.empty( table );
+  },
+
+  // Notes above the maps table: what map tiles need, and the shared world.
+  renderTilesNotes() {
+    const d = this.data;
+    const busy = d.task && d.task.state === "running";
+    const parts = [];
+    if ( !d.can_build_tiles ) parts.push( Dom.el( "div" , { text: I18n.get( "mapdata.tiles_no_pmtiles" ) } ) );
+    if ( !d.tiles_enabled ) parts.push( Dom.el( "div" , { text: I18n.get( "mapdata.tiles_off" ) } ) );
+    if ( d.world_tiles ) {
+      const del = this.actionButton( "bi-trash" , "mapdata.tiles_delete" , "danger" , () => this.remove( "tiles" , "world" , I18n.get( "mapdata.tiles_world_name" ) ) );
+      del.disabled = busy;
+      parts.push( Dom.el( "div" , { class: "d-flex flex-wrap align-items-center gap-2" , children: [
+        Dom.el( "span" , { text: Format.fill( "mapdata.tiles_world" , { size: this.bytes( d.world_tiles.bytes ) } ) } ) , del,
+      ] } ) );
+    }
+    Dom.swap( Dom.get( "mapdata-tiles-notes" ) , ...parts );
+    Dom.show( Dom.get( "mapdata-tiles-notes" ) , parts.length > 0 );
   },
 
   renderExtracts() {

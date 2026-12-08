@@ -189,6 +189,9 @@ class RoutingSection:
     open_maps: int = 4
     map_idle_minutes: int = 15
     join_max_mb: int = 3000
+    tiles_enabled: bool = True
+    tiles_planet: str = "latest"
+    tiles_max_zoom: int = 15
     # Deprecated: road_rules says it (state_route=use for false).
     secondary_is_main: bool = True
 
@@ -862,6 +865,9 @@ def validate(file: File) -> list[str]:
     check(1 <= routing.open_maps <= 50, "routing.open_maps must be 1-50")
     check(1 <= routing.map_idle_minutes <= 1440, "routing.map_idle_minutes must be 1-1440")
     check(0 <= routing.join_max_mb <= 100000, "routing.join_max_mb must be 0-100000")
+    check(routing.tiles_planet == "latest" or re.fullmatch(r"https://[^\s?#]+\.pmtiles", routing.tiles_planet) is not None,
+          "routing.tiles_planet must be latest or an https:// address ending in .pmtiles")
+    check(8 <= routing.tiles_max_zoom <= 15, "routing.tiles_max_zoom must be 8-15")
     check(routing.geocoder_url == "" or routing.geocoder_url.startswith("https://"),
           "routing.geocoder_url must be empty or an https:// address")
     providers = file.providers

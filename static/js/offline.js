@@ -2,9 +2,12 @@
 // stops) in IndexedDB, and the map along it in the service worker's tile
 // cache (sw.js), only ever when the person presses Download.
 //
-// The map is OpenFreeMap's vector map (Basemap's "english"), the only one
-// here whose terms allow fetching ahead; Navigate switches to it by itself
-// when the phone goes offline (Basemap.watchOffline). Which tiles a route
+// The map is the one the person sees: OpenFreeMap's vector map (Basemap's
+// "english") on the public map servers, the only public one whose terms allow
+// fetching ahead, or this server's own tiles when they picked those
+// (Basemap.source "self"; no third party's limits, one zoom deeper). Each
+// download remembers which (record.source; none means public), and Navigate
+// switches to it by itself when the phone goes offline (Basemap.watchOffline). Which tiles a route
 // needs is offline_tiles.js. Each download asks how wide a strip and how much
 // detail, starting from DEFAULTS every time.
 //
@@ -19,6 +22,12 @@ const Offline = {
   STYLE: "https://tiles.openfreemap.org/styles/liberty",
   TILEJSON: "https://tiles.openfreemap.org/planet",
   TILE_KEY: "https://tiles.openfreemap.org/planet/_/",
+  // This server's own tiles (sw.js keeps them in SELF_TILES under the URL
+  // without its ?v=, and its tiles.json, fonts and sprites in SELF_STATIC).
+  SELF_TILES: "self-tiles-v1",
+  SELF_STATIC: "self-static-v1",
+  SELF_FONTS: [ "Noto Sans Regular" , "Noto Sans Medium" , "Noto Sans Italic" ],
+  SELF_SPRITES: [ "light.json" , "light.png" , "light@2x.json" , "light@2x.png" ],
   // The glyph ranges a map of English and other Latin-script names uses.
   GLYPH_RANGES: [ "0-255" , "256-511" , "512-767" , "768-1023" , "8192-8447" ],
   CONCURRENCY: 6,
@@ -107,6 +116,15 @@ const Offline = {
     return ( await this.all() ).find( ( record ) => record.saved_id === savedId ) || null;
   },
 
+  // The map a download now would keep: the one on screen.
+  sourceNow() {
+    return typeof Basemap !== "undefined" && Basemap.effective().source === "self" ? "self" : "public";
+  },
+
+  tilesCache( source ) {
+    return source === "self" ? this.SELF_TILES : this.TILES;
+  },
+
   // One download per saved route; a route from the planner by its line.
   idFor( trip , savedId ) {
     if ( savedId ) return "saved:" + savedId;
@@ -131,7 +149,7 @@ const Offline = {
       return;
     }
     const savedId = options && options.savedId ? options.savedId : null;
-    this.pending = { trip: trip , savedId: savedId , line: Geo.flatten( trip.route.runs ) };
+    this.pending = { trip: trip , savedId: savedId , line: Geo.flatten( trip.route.runs ) , source: this.sourceNow() };
     Dom.get( "offline-width" ).value = String( this.DEFAULTS.width_km );
     Dom.get( "offline-zoom" ).value = String( this.DEFAULTS.max_zoom );
     Dom.get( "offline-overview" ).checked = this.DEFAULTS.overview;
@@ -146,7 +164,15 @@ const Offline = {
   settings() {
     const width = Math.min( 5 , Math.max( 0.2 , Number( Dom.get( "offline-width" ).value ) || this.DEFAULTS.width_km ) );
     const zoom = Math.min( 16 , Math.max( 12 , Number( Dom.get( "offline-zoom" ).value ) || this.DEFAULTS.max_zoom ) );
-    return { width_m: Math.round( width * 1000 ) , max_zoom: zoom , overview: Dom.get( "offline-overview" ).checked };
+    const settings = { width_m: Math.round( width * 1000 ) , max_zoom: zoom , overview: Dom.get( "offline-overview" ).checked };
+    return this.forSource( settings , this.pending ? this.pending.source : "public" );
+  },
+
+  // What OfflineTiles.plan needs to know about the map's own tiles.
+  forSource( settings , source ) {
+    return source === "self"
+      ? Object.assign( {} , settings , { vector_max_z: 15 , raster: false } )
+      : Object.assign( {} , settings , { vector_max_z: 14 , raster: true } );
   },
 
   async renderEstimate() {
@@ -201,6 +227,7 @@ const Offline = {
       saved_id: pending.savedId,
       created_at: new Date().toISOString(),
       trip: pending.trip,
+      source: pending.source || "public",
       settings: settings,
       tiles: [],
       raster: plan.raster,
@@ -223,22 +250,26 @@ const Offline = {
     }
     let failed = false;
     try {
-      const template = await this.prepare();
-      const tiles = await caches.open( this.TILES );
+      const self = record.source === "self";
+      const template = self ? await this.prepareSelf() : await this.prepare();
+      const tiles = await caches.open( this.tilesCache( record.source ) );
       const have = new Set( ( await tiles.keys() ).map( ( request ) => request.url ) );
-      const want = vector.map( ( key ) => this.TILE_KEY + key + ".pbf" );
+      const keyOf = ( key ) => ( self ? window.location.origin + "/tiles/" + key + ".mvt" : this.TILE_KEY + key + ".pbf" );
+      const want = vector.map( keyOf );
       record.tiles = want;
       const jobs = vector.filter( ( key , i ) => !have.has( want[ i ] ) ).map( ( key ) => ( {
         url: this.fill( template , key ),
-        key: this.TILE_KEY + key + ".pbf",
+        key: keyOf( key ),
         cache: tiles,
       } ) );
-      const ofm = await caches.open( this.OFM );
-      const rasterTemplate = this.rasterTemplate || "https://tiles.openfreemap.org/natural_earth/ne2sr/{z}/{x}/{y}.png";
-      ( record.raster || [] ).forEach( ( key ) => {
-        const url = this.fill( rasterTemplate , key );
-        if ( !have.has( url ) ) jobs.push( { url: url , key: url , cache: ofm } );
-      } );
+      if ( !self ) {
+        const ofm = await caches.open( this.OFM );
+        const rasterTemplate = this.rasterTemplate || "https://tiles.openfreemap.org/natural_earth/ne2sr/{z}/{x}/{y}.png";
+        ( record.raster || [] ).forEach( ( key ) => {
+          const url = this.fill( rasterTemplate , key );
+          if ( !have.has( url ) ) jobs.push( { url: url , key: url , cache: ofm } );
+        } );
+      }
       const total = jobs.length;
       let done = 0;
       let bytes = 0;
@@ -282,11 +313,13 @@ const Offline = {
   },
 
   // One tile, with a couple of retries; its size, or 0. An empty tile (sea,
-  // desert) is a 204 or 404 from OpenFreeMap, and counts as done.
+  // desert) is a 204 or 404 from OpenFreeMap (204 from this server), and
+  // counts as done.
   async fetchTile( job ) {
+    const sameSite = job.url.startsWith( window.location.origin + "/" );
     for ( let attempt = 0 ; attempt <= this.RETRIES ; attempt++ ) {
       try {
-        const response = await fetch( job.url , { mode: "cors" , credentials: "omit" } );
+        const response = await fetch( job.url , sameSite ? { credentials: "same-origin" } : { mode: "cors" , credentials: "omit" } );
         if ( response.status === 204 || response.status === 404 ) return 0;
         if ( !response.ok ) throw new Error( "HTTP " + response.status );
         const body = await response.clone().arrayBuffer();
@@ -338,6 +371,26 @@ const Offline = {
     return template;
   },
 
+  // This server's tiles.json (which says the tile set's version), fonts and
+  // sprites, into SELF_STATIC. Answers the tile URL template.
+  async prepareSelf() {
+    const origin = window.location.origin;
+    const kept = await caches.open( this.SELF_STATIC );
+    const keep = async ( url ) => {
+      const response = await fetch( url , { credentials: "same-origin" } );
+      if ( !response.ok ) throw new Error( "HTTP " + response.status + " " + url );
+      await kept.put( url , response.clone() );
+      return response;
+    };
+    const info = await ( await keep( origin + "/tiles/tiles.json" ) ).json();
+    const extra = this.SELF_SPRITES.map( ( name ) => origin + "/tiles/sprites/v4/" + name );
+    this.SELF_FONTS.forEach( ( font ) => this.GLYPH_RANGES.forEach( ( range ) => {
+      extra.push( origin + "/tiles/fonts/" + encodeURIComponent( font ) + "/" + range + ".pbf" );
+    } ) );
+    await Promise.all( extra.map( ( url ) => keep( url ).catch( () => null ) ) );
+    return origin + "/tiles/{z}/{x}/{y}.mvt?v=" + encodeURIComponent( info.version || "0" );
+  },
+
   // --- removing ----------------------------------------------------------------
 
   // Deletes a download and the tiles no other download still uses.
@@ -347,7 +400,7 @@ const Offline = {
     if ( !gone ) return;
     const kept = new Set();
     records.filter( ( record ) => record.id !== id ).forEach( ( record ) => ( record.tiles || [] ).forEach( ( key ) => kept.add( key ) ) );
-    const tiles = await caches.open( this.TILES );
+    const tiles = await caches.open( this.tilesCache( gone.source ) );
     await Promise.all( ( gone.tiles || [] ).filter( ( key ) => !kept.has( key ) ).map( ( key ) => tiles.delete( key ) ) );
     await this.tx( "readwrite" , ( store ) => store.delete( id ) );
     await this.renderList();
@@ -357,6 +410,7 @@ const Offline = {
     if ( !this.supported() ) return;
     try {
       await caches.delete( this.TILES );
+      await caches.delete( this.SELF_TILES );
       await this.tx( "readwrite" , ( store ) => store.clear() );
     } catch ( error ) { /* nothing stored */ }
   },
@@ -396,7 +450,7 @@ const Offline = {
         class: "btn btn-sm btn-success",
         attrs: { type: "button" },
         children: [ Dom.el( "i" , { class: "bi bi-sign-turn-right" , attrs: { "aria-hidden": "true" } } ) , Dom.el( "span" , { class: "ms-1" , text: I18n.get( "offline.navigate" ) } ) ],
-        on: { click: () => Navigate.start( Object.assign( {} , record.trip , { offline_id: record.id } ) ) },
+        on: { click: () => Navigate.start( Object.assign( {} , record.trip , { offline_id: record.id , offline_source: record.source || "public" } ) ) },
       } ),
     ];
     if ( record.status !== "complete" ) {
@@ -434,8 +488,9 @@ const Offline = {
       return;
     }
     const line = Geo.flatten( record.trip.route.runs );
-    const plan = OfflineTiles.plan( line , record.settings || { width_m: 1000 , max_zoom: 16 , overview: true } );
-    this.pending = { trip: record.trip , savedId: record.saved_id , line: line , plan: plan };
+    const source = record.source || "public";
+    const plan = OfflineTiles.plan( line , this.forSource( record.settings || { width_m: 1000 , max_zoom: 16 , overview: true } , source ) );
+    this.pending = { trip: record.trip , savedId: record.saved_id , line: line , plan: plan , source: source };
     Dom.text( Dom.get( "offline-route-name" ) , record.title || "" );
     bootstrap.Modal.getOrCreateInstance( Dom.get( "offline-modal" ) ).show();
     record.raster = plan.raster;

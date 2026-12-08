@@ -199,6 +199,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--pbf", default="", help="an extract to build from instead of mapdata/<region>.osm.pbf")
     p.add_argument("--state", action="append", default=[], help="build one map from these downloaded areas: states or countries (repeatable), named after them")
     p.add_argument("--memory-mb", type=int, default=0, help="memory the build may use at once (default routing.build_memory_mb)")
+    p = commands.add_parser("build-tiles", help="cut map tiles for downloaded areas out of Protomaps' planet (needs pmtiles)")
+    p.add_argument("--state", action="append", default=[], help="an area's slug, as for fetch-osm (repeatable)")
+    p.add_argument("--world", action="store_true", help="the whole world zoomed out (zooms 0-6), once for every map")
+    p.add_argument("--assets", action="store_true", help="the map's fonts and sprites, once for every map")
     p = commands.add_parser("convert-graph", help="convert old single-file .npz maps to the on-disk format")
     p.add_argument("--npz", default="", help="one file; default every mapdata/*.npz")
     p.add_argument("--memory-mb", type=int, default=0, help="memory the conversion may use at once")
@@ -234,6 +238,9 @@ def run(arguments: list[str]) -> None:
         return
     if args.command == "convert-graph":
         command_convert_graph(cfg, args)
+        return
+    if args.command == "build-tiles":
+        command_build_tiles(cfg, args)
         return
     # "logs" reads the log files, never the database, so it works the same
     # with the server up or down -- the files are only ever appended to.
@@ -684,6 +691,31 @@ def command_build_graph(cfg: config.Config, args: argparse.Namespace) -> None:
     say(f"wrote {out}: {meta['nodes']:,} intersections, {meta['segments']:,} segments, "
         f"{meta['bytes'] / 1e6:.0f} MB, in {meta['seconds']}s, peak memory {meta['peak_mb']} MB")
     print("Use it from the Map data screen, or restart the server (scripts/run.sh).", flush=True)
+
+
+def command_build_tiles(cfg: config.Config, args: argparse.Namespace) -> None:
+    from app.routing import files, regions, tiles
+
+    for slug in args.state:
+        if not regions.valid(slug):
+            raise ManageError(f"unknown area {slug!r}")
+    if not (args.state or args.world or args.assets):
+        raise ManageError("say what to build: --state=<area>, --world or --assets")
+    folder = files.mapdata_dir(cfg)
+    routing = cfg.file.routing
+    say = lambda line: print(line, flush=True)  # noqa: E731
+    try:
+        if args.assets:
+            say(f"fonts and sprites: {tiles.fetch_assets(folder, progress=say)} files")
+        if args.world:
+            info = tiles.build_world(folder, routing.tiles_planet, progress=say)
+            say(f"wrote the world: {info['bytes'] / 1e6:.0f} MB from planet {info['planet']}")
+        for slug in regions.normalized(args.state):
+            info = tiles.build_area(folder, slug, routing.tiles_planet, routing.tiles_max_zoom, progress=say)
+            say(f"wrote {regions.name_of(slug)}: {info['bytes'] / 1e6:.0f} MB from planet {info['planet']} in {info['seconds']}s")
+    except tiles.TileError as error:
+        raise ManageError(str(error)) from None
+    say("Turn on \"Map from this server\" in the planner's map settings to use them.")
 
 
 def command_convert_graph(cfg: config.Config, args: argparse.Namespace) -> None:

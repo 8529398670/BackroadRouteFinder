@@ -754,6 +754,8 @@ LoopPoints = Annotated[int, Meta(ge=4, le=8, extra={"error": "loop_points must b
 LoopReuse = Annotated[float, Meta(ge=1, le=10, extra={"error": "loop_reuse must be 1-10"})]
 MapLabels = Annotated[Literal["local", "english"], Meta(description="local: names as OpenStreetMap's map prints them; "
                                                         "english: Latin/English names above the local ones, and place search in English.")]
+MapSource = Annotated[Literal["public", "self"], Meta(description="public: the map from OpenStreetMap's and OpenFreeMap's tile servers; "
+                                                      "self: the map from this server's own tiles, when the owner has cut them (/tiles/tiles.json).")]
 
 
 class PlannerPrefs(Reply):
@@ -772,6 +774,7 @@ class PlannerPrefs(Reply):
     loop_points: LoopPoints = 6
     loop_reuse: LoopReuse = 3.0
     map_labels: MapLabels = "local"
+    map_source: MapSource = "public"
 
 
 class PrefsReply(Reply):
@@ -824,6 +827,7 @@ class SetPrefs(RequestType):
     loop_points: LoopPoints | None = None
     loop_reuse: LoopReuse | None = None
     map_labels: MapLabels | None = None
+    map_source: MapSource | None = None
     secondary_is_main: LegacySecondary = None
     allow_unpaved: LegacyUnpaved = None
 
@@ -844,16 +848,19 @@ def set_prefs(request: Request, body: SetPrefs) -> PrefsReply:
                          loop_unit=body.loop_unit or defaults.loop_unit,
                          loop_points=body.loop_points or defaults.loop_points,
                          loop_reuse=body.loop_reuse if body.loop_reuse is not None else defaults.loop_reuse,
-                         map_labels=body.map_labels or _stored_labels(request))
+                         map_labels=body.map_labels or _stored(request, "map_labels", ("local", "english")),
+                         map_source=body.map_source or _stored(request, "map_source", ("public", "self")))
     stored = msgspec.to_builtins(prefs)
     if not saved_routes.set_prefs(get_store(request), actor_from(request).user.id, stored):
         raise Refused.internal("planner prefs: the signed-in account has no record")
     return PrefsReply(prefs=prefs, saved=True)
 
 
-def _stored_labels(request: Request) -> str:
+def _stored(request: Request, name: str, allowed: tuple[str, ...]) -> str:
+    """A map setting saved on its own (map-labels, map-source), kept when the
+    planner's defaults are saved without it; the first allowed is the default."""
     stored = saved_routes.get_prefs(get_store(request), actor_from(request).user.id) or {}
-    return stored.get("map_labels") if stored.get("map_labels") in ("local", "english") else "local"
+    return stored.get(name) if stored.get(name) in allowed else allowed[0]
 
 
 class SetMapLabels(RequestType):
@@ -869,6 +876,25 @@ def set_map_labels(request: Request, body: SetMapLabels) -> PrefsReply:
     store, user_id = get_store(request), actor_from(request).user.id
     stored = dict(saved_routes.get_prefs(store, user_id) or {})
     stored["map_labels"] = body.map_labels
+    if not saved_routes.set_prefs(store, user_id, stored):
+        raise Refused.internal("planner prefs: the signed-in account has no record")
+    return _prefs_reply(request)
+
+
+class SetMapSource(RequestType):
+    map_source: MapSource
+
+
+@route(
+    "POST /api/planner/map-source", summary="Change where your map comes from",
+    tag="Planner",
+    description="Saves map_source alone: the public map servers, or this server's own map tiles. The rest of your "
+    "planner defaults stay as they are.",
+)
+def set_map_source(request: Request, body: SetMapSource) -> PrefsReply:
+    store, user_id = get_store(request), actor_from(request).user.id
+    stored = dict(saved_routes.get_prefs(store, user_id) or {})
+    stored["map_source"] = body.map_source
     if not saved_routes.set_prefs(store, user_id, stored):
         raise Refused.internal("planner prefs: the signed-in account has no record")
     return _prefs_reply(request)

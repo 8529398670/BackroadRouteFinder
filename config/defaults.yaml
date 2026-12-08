@@ -314,6 +314,23 @@ routing:
   # builds one. 0-100000. [live]
   join_max_mb: 3000
 
+  # Map tiles from this server, an option each person can pick instead of
+  # the public map servers (OpenStreetMap's and OpenFreeMap's). When on, and
+  # the pmtiles command is installed (https://github.com/protomaps/go-pmtiles),
+  # each downloaded area gets its tiles cut from Protomaps' planet build after
+  # its map is built, plus the zoomed-out world and the map's fonts once. Off
+  # builds none (tiles already built are still served). [live]
+  tiles_enabled: true
+
+  # Which Protomaps planet build to cut tiles from: latest (the newest daily
+  # build), or one build's https:// address ending in .pmtiles. [live]
+  tiles_planet: "latest"
+
+  # The deepest zoom cut for each area, 8-15. Protomaps' tiles go to 15 and
+  # the map draws deeper from those; each step adds about four times the
+  # tiles of the one before (Ohio at 15 is about 480 MB). [live]
+  tiles_max_zoom: 15
+
   # How far a clicked or searched point may be from a road and still be
   # used, in metres. 50-20000. [live]
   max_snap_m: 2000

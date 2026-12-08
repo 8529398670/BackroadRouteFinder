@@ -1181,6 +1181,17 @@
           },
           "segments": {
             "type": "integer"
+          },
+          "tiles": {
+            "description": "An area map's own map tiles, when cut (joined maps use their areas').",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MapTiles"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -1247,6 +1258,27 @@
         "required": [
           "id",
           "title"
+        ],
+        "type": "object"
+      },
+      "MapTiles": {
+        "properties": {
+          "built_at": {
+            "type": "string"
+          },
+          "bytes": {
+            "type": "integer"
+          },
+          "max_zoom": {
+            "type": "integer"
+          },
+          "planet": {
+            "description": "The Protomaps planet build they were cut from, YYYYMMDD.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bytes"
         ],
         "type": "object"
       },
@@ -1833,6 +1865,15 @@
             "enum": [
               "local",
               "english"
+            ],
+            "type": "string"
+          },
+          "map_source": {
+            "default": "public",
+            "description": "public: the map from OpenStreetMap's and OpenFreeMap's tile servers; self: the map from this server's own tiles, when the owner has cut them (/tiles/tiles.json).",
+            "enum": [
+              "public",
+              "self"
             ],
             "type": "string"
           },
@@ -11790,6 +11831,10 @@
                       "description": "Whether osmium is installed here, which building needs.",
                       "type": "boolean"
                     },
+                    "can_build_tiles": {
+                      "description": "Whether the pmtiles command, which cutting map tiles needs, is installed here.",
+                      "type": "boolean"
+                    },
                     "countries": {
                       "description": "Every other country, by continent then name.",
                       "items": {
@@ -11823,6 +11868,10 @@
                         }
                       ]
                     },
+                    "tiles_enabled": {
+                      "description": "routing.tiles_enabled: map tiles are cut for each area built.",
+                      "type": "boolean"
+                    },
                     "us": {
                       "$ref": "#/components/schemas/MapArea"
                     },
@@ -11832,6 +11881,17 @@
                         "$ref": "#/components/schemas/MapTaskWaiting"
                       },
                       "type": "array"
+                    },
+                    "world_tiles": {
+                      "description": "The zoomed-out world every map shares, when cut.",
+                      "oneOf": [
+                        {
+                          "$ref": "#/components/schemas/MapTiles"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
@@ -11920,6 +11980,10 @@
                       "description": "Whether osmium is installed here, which building needs.",
                       "type": "boolean"
                     },
+                    "can_build_tiles": {
+                      "description": "Whether the pmtiles command, which cutting map tiles needs, is installed here.",
+                      "type": "boolean"
+                    },
                     "countries": {
                       "description": "Every other country, by continent then name.",
                       "items": {
@@ -11953,6 +12017,10 @@
                         }
                       ]
                     },
+                    "tiles_enabled": {
+                      "description": "routing.tiles_enabled: map tiles are cut for each area built.",
+                      "type": "boolean"
+                    },
                     "us": {
                       "$ref": "#/components/schemas/MapArea"
                     },
@@ -11962,6 +12030,17 @@
                         "$ref": "#/components/schemas/MapTaskWaiting"
                       },
                       "type": "array"
+                    },
+                    "world_tiles": {
+                      "description": "The zoomed-out world every map shares, when cut.",
+                      "oneOf": [
+                        {
+                          "$ref": "#/components/schemas/MapTiles"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
@@ -12016,7 +12095,7 @@
     },
     "/api/owner/mapdata/delete": {
       "post": {
-        "description": "Deletes a downloaded extract or a built map to free disk space. A joined map is built again when a trip needs it; an area's own map at the server's next start while its extract is still downloaded.",
+        "description": "Deletes a downloaded extract, a built map or an area's map tiles to free disk space. A joined map is built again when a trip needs it; an area's own map at the server's next start while its extract is still downloaded.",
         "operationId": "post_api_owner_mapdata_delete",
         "requestBody": {
           "content": {
@@ -12029,8 +12108,8 @@
                     "type": "string"
                   },
                   "kind": {
-                    "description": "extract (a downloaded .osm.pbf) or map (a built map).",
-                    "pattern": "^(extract|map)$",
+                    "description": "extract (a downloaded .osm.pbf), map (a built map) or tiles (an area's map tiles, or world's).",
+                    "pattern": "^(extract|map|tiles)$",
                     "type": "string"
                   },
                   "name": {
@@ -12066,6 +12145,10 @@
                       "description": "Whether osmium is installed here, which building needs.",
                       "type": "boolean"
                     },
+                    "can_build_tiles": {
+                      "description": "Whether the pmtiles command, which cutting map tiles needs, is installed here.",
+                      "type": "boolean"
+                    },
                     "countries": {
                       "description": "Every other country, by continent then name.",
                       "items": {
@@ -12099,6 +12182,10 @@
                         }
                       ]
                     },
+                    "tiles_enabled": {
+                      "description": "routing.tiles_enabled: map tiles are cut for each area built.",
+                      "type": "boolean"
+                    },
                     "us": {
                       "$ref": "#/components/schemas/MapArea"
                     },
@@ -12108,6 +12195,17 @@
                         "$ref": "#/components/schemas/MapTaskWaiting"
                       },
                       "type": "array"
+                    },
+                    "world_tiles": {
+                      "description": "The zoomed-out world every map shares, when cut.",
+                      "oneOf": [
+                        {
+                          "$ref": "#/components/schemas/MapTiles"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
@@ -12226,6 +12324,10 @@
                       "description": "Whether osmium is installed here, which building needs.",
                       "type": "boolean"
                     },
+                    "can_build_tiles": {
+                      "description": "Whether the pmtiles command, which cutting map tiles needs, is installed here.",
+                      "type": "boolean"
+                    },
                     "countries": {
                       "description": "Every other country, by continent then name.",
                       "items": {
@@ -12259,6 +12361,10 @@
                         }
                       ]
                     },
+                    "tiles_enabled": {
+                      "description": "routing.tiles_enabled: map tiles are cut for each area built.",
+                      "type": "boolean"
+                    },
                     "us": {
                       "$ref": "#/components/schemas/MapArea"
                     },
@@ -12268,6 +12374,17 @@
                         "$ref": "#/components/schemas/MapTaskWaiting"
                       },
                       "type": "array"
+                    },
+                    "world_tiles": {
+                      "description": "The zoomed-out world every map shares, when cut.",
+                      "oneOf": [
+                        {
+                          "$ref": "#/components/schemas/MapTiles"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
@@ -12310,6 +12427,171 @@
           }
         ],
         "summary": "Download and build maps",
+        "tags": [
+          "Owner"
+        ],
+        "x-required-role": "owner"
+      },
+      "x-feature": "settings"
+    },
+    "/api/owner/mapdata/tiles": {
+      "post": {
+        "description": "Cuts the areas' map tiles out of Protomaps' planet build (only those without, or all with again), plus the zoomed-out world and the map's fonts when missing, for anyone who picks the map from this server. Needs the pmtiles command. Runs in the background like a build.",
+        "operationId": "post_api_owner_mapdata_tiles",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "again": {
+                    "description": "Cut areas that already have tiles again, from the newest planet build.",
+                    "type": "boolean"
+                  },
+                  "areas": {
+                    "items": {
+                      "description": "An area's slug: a US state's (ohio, new-york), us, or a country's (jordan).",
+                      "pattern": "^[a-z][a-z-]{1,60}$",
+                      "type": "string"
+                    },
+                    "maxItems": 248,
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "csrf_token": {
+                    "description": "From GET /api/me. Browser sessions only.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "areas"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "areas": {
+                      "description": "The US states.",
+                      "items": {
+                        "$ref": "#/components/schemas/MapArea"
+                      },
+                      "type": "array"
+                    },
+                    "can_build": {
+                      "description": "Whether osmium is installed here, which building needs.",
+                      "type": "boolean"
+                    },
+                    "can_build_tiles": {
+                      "description": "Whether the pmtiles command, which cutting map tiles needs, is installed here.",
+                      "type": "boolean"
+                    },
+                    "countries": {
+                      "description": "Every other country, by continent then name.",
+                      "items": {
+                        "$ref": "#/components/schemas/MapArea"
+                      },
+                      "type": "array"
+                    },
+                    "disk_free_bytes": {
+                      "type": "integer"
+                    },
+                    "folder": {
+                      "type": "string"
+                    },
+                    "graphs": {
+                      "items": {
+                        "$ref": "#/components/schemas/MapGraph"
+                      },
+                      "type": "array"
+                    },
+                    "memory_bytes": {
+                      "description": "This machine's memory, 0 when unknown.",
+                      "type": "integer"
+                    },
+                    "task": {
+                      "oneOf": [
+                        {
+                          "$ref": "#/components/schemas/MapTask"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "tiles_enabled": {
+                      "description": "routing.tiles_enabled: map tiles are cut for each area built.",
+                      "type": "boolean"
+                    },
+                    "us": {
+                      "$ref": "#/components/schemas/MapArea"
+                    },
+                    "waiting": {
+                      "description": "Tasks queued behind the one running, in order.",
+                      "items": {
+                        "$ref": "#/components/schemas/MapTaskWaiting"
+                      },
+                      "type": "array"
+                    },
+                    "world_tiles": {
+                      "description": "The zoomed-out world every map shares, when cut.",
+                      "oneOf": [
+                        {
+                          "$ref": "#/components/schemas/MapTiles"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "areas",
+                    "can_build",
+                    "countries",
+                    "disk_free_bytes",
+                    "folder",
+                    "graphs",
+                    "memory_bytes",
+                    "task",
+                    "us",
+                    "waiting"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Cut map tiles",
         "tags": [
           "Owner"
         ],
@@ -13302,6 +13584,92 @@
         ]
       }
     },
+    "/api/planner/map-source": {
+      "post": {
+        "description": "Saves map_source alone: the public map servers, or this server's own map tiles. The rest of your planner defaults stay as they are.",
+        "operationId": "post_api_planner_map_source",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "csrf_token": {
+                    "description": "From GET /api/me. Browser sessions only.",
+                    "type": "string"
+                  },
+                  "map_source": {
+                    "description": "public: the map from OpenStreetMap's and OpenFreeMap's tile servers; self: the map from this server's own tiles, when the owner has cut them (/tiles/tiles.json).",
+                    "enum": [
+                      "public",
+                      "self"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "map_source"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "prefs": {
+                      "$ref": "#/components/schemas/PlannerPrefs"
+                    },
+                    "saved": {
+                      "description": "False while these are the server's defaults, not your own.",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "prefs",
+                    "saved"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Change where your map comes from",
+        "tags": [
+          "Planner"
+        ]
+      }
+    },
     "/api/planner/places": {
       "get": {
         "description": "Places you picked from search and the stops of routes you saved or opened, newest first: the stop boxes offer them before a search.",
@@ -13641,6 +14009,17 @@
                     "enum": [
                       "local",
                       "english"
+                    ],
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "map_source": {
+                    "description": "public: the map from OpenStreetMap's and OpenFreeMap's tile servers; self: the map from this server's own tiles, when the owner has cut them (/tiles/tiles.json).",
+                    "enum": [
+                      "public",
+                      "self"
                     ],
                     "type": [
                       "string",

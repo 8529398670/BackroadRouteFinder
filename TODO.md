@@ -40,9 +40,9 @@ Done: Valhalla, OSRM, OpenRouteService, GraphHopper, TomTom, HERE, Mapbox and Go
 - Scheduled job (`registry.register`) to re-download the extract and rebuild the graph monthly, loading the new graph without a restart.
 - Send to phone: done (public link, GPX and other files, Google and Apple Maps links, the phone's share sheet). Next: a deep link into OsmAnd or Organic Maps that opens the GPX track for navigation.
 
-## Next phase: self-hosted map tiles
-Offline downloads (offline.js, sw.js) fetch OpenFreeMap's vector tiles today: the only public map whose terms allow fetching ahead (OpenStreetMap's tile servers forbid it). The next phase serves the map from the EliteDesk instead:
-- A PMTiles extract (OpenMapTiles schema, e.g. a Protomaps or OpenFreeMap planet cut to the built map areas), rebuilt with the road graph, served by this app with HTTP byte ranges.
-- A local copy of the liberty style, its sprites and its glyphs under `/tiles/`, so nothing on the page comes from another site; the CSP can then drop tile.openstreetmap.org and tiles.openfreemap.org.
-- `basemap.js` pointed at it for both map choices (the raster "local" one drawn from the same vector tiles).
-- Offline downloads read from it, with no third party's limits, and can go past zoom 14.
+## Self-hosted map tiles
+Done, as an option: each person picks "Map from this server" or the public map servers (PlannerPrefs.map_source; the public map stays the default). The owner's server cuts each downloaded area's tiles out of Protomaps' daily planet with `pmtiles extract` (app/routing/tiles.py), plus the zoomed-out world and the fonts once, and serves them at /tiles/ (app/routes/tiles.py). Offline downloads follow the map on screen and go one zoom deeper on this server's. Next:
+- Recut tiles on a schedule (with the monthly extract rebuild above), so the map's data keeps up.
+- Fonts for scripts Noto Sans lacks (Arabic, Hebrew, Indic): MapLibre's RTL plugin and Protomaps' pre-rendered glyphs (`pgf:name`).
+- A dark flavor of the style for the dark theme.
+- Once everyone uses it, the CSP can drop tile.openstreetmap.org and tiles.openfreemap.org.

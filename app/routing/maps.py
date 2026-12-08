@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.core.config import Config
-from app.routing import costs, files, regions, router
+from app.routing import costs, files, regions, router, tiles
 from app.routing.graph import Graph, load
 
 # Metres per degree of latitude, for padding a trip's box.
@@ -332,3 +332,58 @@ def can_build() -> bool:
     import importlib.util
 
     return importlib.util.find_spec("osmium") is not None
+
+
+# --- map tiles (optional: tiles.py) --------------------------------------------
+
+def wants_tiles(cfg: Config) -> bool:
+    """Whether tiles are built here: the owner left them on and pmtiles is installed."""
+    return bool(cfg.file.routing.tiles_enabled) and tiles.can_build()
+
+
+def tiles_step(cfg: Config, slugs: list[str]) -> list[str] | None:
+    """`manage build-tiles` for these areas, plus the world and the fonts when
+    they are missing; None when there is nothing to do."""
+    folder = files.mapdata_dir(cfg)
+    step = ["manage", "build-tiles"]
+    if not tiles.has_assets(folder):
+        step.append("--assets")
+    if not tiles.archive_path(folder, tiles.WORLD).is_file():
+        step.append("--world")
+    step += [f"--state={s}" for s in regions.normalized(slugs)]
+    return step if len(step) > 2 else None
+
+
+def queue_tiles(runner, tile_set: tiles.TileSet, cfg: Config, slugs: list[str]):
+    """A task of its own, after any map build queued before it: a tile cut that
+    fails never holds a new map back."""
+    step = tiles_step(cfg, slugs)
+    if step is None:
+        return None
+    names = ", ".join(regions.name_of(s) for s in regions.normalized(slugs)) or "world and fonts"
+
+    def then() -> str:
+        tile_set.rescan()
+        return f"tiles ready: {len(tile_set.archives)} archive(s)"
+    return runner.start(f"Map tiles: {names}", [step], then, key="tiles:" + ",".join(regions.normalized(slugs)))
+
+
+def areas_without_tiles(cfg: Config, maps: MapSet) -> list[str]:
+    """Areas with a map of their own and no tiles yet."""
+    folder = files.mapdata_dir(cfg)
+    return sorted(info.areas[0] for info in maps.maps.values()
+                  if info.kind == "area" and regions.valid(info.areas[0]) and not tiles.archive_path(folder, info.areas[0]).is_file())
+
+
+def queue_missing_tiles(runner, maps: MapSet, tile_set: tiles.TileSet, cfg: Config) -> list[str]:
+    """At the server's start: tiles for every area map that has none (and the
+    world and fonts), once, when tiles are wanted here."""
+    if not wants_tiles(cfg):
+        return []
+    slugs = areas_without_tiles(cfg, maps) + unbuilt_areas(cfg, maps)
+    has_any = any(info.kind == "area" for info in maps.maps.values()) or slugs
+    if not has_any:
+        return []
+    if queue_tiles(runner, tile_set, cfg, sorted(set(slugs))) is not None:
+        print(f"[tiles] queued map tiles for {', '.join(slugs) or 'the world and fonts'}", flush=True)
+    return slugs

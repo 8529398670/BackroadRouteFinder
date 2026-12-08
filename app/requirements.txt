@@ -23,3 +23,7 @@ msgspec==0.22.0
 # and the build runs on the host (see TODO.md / README).
 numpy==2.5.5
 scipy==1.18.1
+#
+# Map tiles from this server (app/routing/tiles.py): reads Protomaps'
+# .pmtiles archives. Pure Python, one py3-none-any wheel.
+pmtiles==3.8.1

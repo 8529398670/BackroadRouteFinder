@@ -39,6 +39,7 @@ Commit what lands here. It is part of the app, not a build artifact.
 | `marked/marked.min.js` | marked 15.0.12 (MIT): Markdown to HTML for the /docs pages |
 | `dompurify/purify.min.js` | DOMPurify 3.2.6: sanitises that HTML before it touches the page |
 | `maplibre/maplibre-gl-csp.js`, `maplibre/maplibre-gl-csp-worker.js`, `maplibre/maplibre-gl.css` | MapLibre GL JS 5.24.1 (BSD-3, `maplibre/LICENSE.txt`), the CSP build (its worker is a file, not a blob): draws the English-labels map (static/js/basemap.js), loaded only when that is on. `sourceMappingURL` lines removed |
+| `protomaps/basemaps.js` | @protomaps/basemaps 5.7.2 (BSD-3), the browser build: writes the style for the map from this server (static/js/basemap.js, map_source "self"), loaded with MapLibre. `sourceMappingURL` line removed |
 | `leaflet.js`, `leaflet.css` | Leaflet 1.9.4 (BSD-2): the maps |
 | `leaflet-rotate.js` | leaflet-rotate 0.6.2 (MIT): turns the Navigate map for heading-up |
 

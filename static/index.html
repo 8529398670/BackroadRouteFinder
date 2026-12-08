@@ -337,6 +337,12 @@
                   <label class="form-check-label" for="plan-map-labels" data-i18n="plan.map_labels_english"></label>
                   <div class="small text-body-secondary" data-i18n="plan.map_labels_help"></div>
                 </div>
+                <div class="form-check form-switch mt-2 mb-0">
+                  <input class="form-check-input" type="checkbox" role="switch" id="plan-map-source" />
+                  <label class="form-check-label" for="plan-map-source" data-i18n="plan.map_source_self"></label>
+                  <div class="small text-body-secondary" data-i18n="plan.map_source_help"></div>
+                  <div id="plan-map-source-none" class="small text-body-secondary" hidden data-i18n="plan.map_source_none"></div>
+                </div>
                 </div>
                 <div class="col-12 col-lg-6">
                 <!-- One row per road type, built by planner.js from GET /api/routing/status. -->
@@ -1416,6 +1422,7 @@
           <section class="card mb-3">
             <div class="card-body">
               <h3 class="card-title" data-i18n="mapdata.graphs_heading"></h3>
+              <div id="mapdata-tiles-notes" class="small text-body-secondary mb-2"></div>
               <div class="table-responsive">
                 <table id="mapdata-graphs" class="table align-middle mb-0" data-empty="mapdata.graphs_empty">
                   <thead>

@@ -148,6 +148,7 @@ const Planner = {
     Dom.get( "plan-compare" ).addEventListener( "change" , ( event ) => this.setOption( "compare_fastest" , event.target.checked ) );
     Dom.get( "plan-off-map" ).addEventListener( "change" , ( event ) => this.setOption( "off_map_engines" , event.target.checked ) );
     Dom.get( "plan-map-labels" ).addEventListener( "change" , ( event ) => this.setMapLabels( event.target.checked ? "english" : "local" ) );
+    Dom.get( "plan-map-source" ).addEventListener( "change" , ( event ) => this.setMapSource( event.target.checked ? "self" : "public" ) );
     Dom.get( "plan-penalty" ).addEventListener( "input" , ( event ) => this.setOption( "penalty" , Number( event.target.value ) , "penalty" ) );
     Dom.all( "#plan-presets [data-penalty]" ).forEach( ( button ) => {
       button.addEventListener( "click" , () => this.setOption( "penalty" , Number( button.getAttribute( "data-penalty" ) ) ) );
@@ -180,6 +181,9 @@ const Planner = {
     this.mapLabels = prefs.prefs.map_labels || "local";
     Dom.get( "plan-map-labels" ).checked = this.mapLabels === "english";
     Basemap.set( this.mapLabels );
+    this.mapSource = prefs.prefs.map_source || "public";
+    Basemap.setSource( this.mapSource );
+    this.renderMapSource();
     this.showStatus();
     RouteMap.showArea( status.bbox );
     this.renderStops();
@@ -1131,6 +1135,27 @@ const Planner = {
     }
   },
 
+  // The map from this server: offered once the owner has cut tiles; a person
+  // who picked it before then keeps the choice and sees the public map.
+  async renderMapSource() {
+    const box = Dom.get( "plan-map-source" );
+    box.checked = this.mapSource === "self";
+    const info = await Basemap.checkSelf();
+    box.disabled = !info && this.mapSource !== "self";
+    Dom.show( Dom.get( "plan-map-source-none" ) , !info );
+  },
+
+  async setMapSource( source ) {
+    this.mapSource = source;
+    Basemap.setSource( source );
+    try {
+      await Api.post( "/api/planner/map-source" , { map_source: source } );
+    } catch ( error ) {
+      App.showError( error.message );
+    }
+    this.renderMapSource();
+  },
+
   async savePrefs() {
     const options = this.options;
     await Api.post( "/api/planner/prefs" , {
@@ -1138,7 +1163,7 @@ const Planner = {
       compare_fastest: options.compare_fastest , sources: options.sources , combine: options.combine || "best",
       alternatives: options.alternatives || 1, off_map_engines: options.off_map_engines !== false,
       loop_radius: options.loop.radius , loop_unit: options.loop.unit , loop_points: options.loop.points , loop_reuse: options.loop.reuse,
-      map_labels: this.mapLabels || "local",
+      map_labels: this.mapLabels || "local", map_source: this.mapSource || "public",
     } );
     Dom.toast( I18n.get( "plan.prefs_saved" ) , "ok" );
   },

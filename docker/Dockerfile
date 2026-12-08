@@ -31,6 +31,26 @@ COPY app/requirements-build.txt .
 RUN pip install --no-cache-dir --no-binary=osmium --no-deps --prefix=/install -r requirements-build.txt \
  && PYTHONPATH="$(echo /install/lib/python*/site-packages)" python -c "import osmium; osmium.FileProcessor; print('osmium ok')"
 
+# --- pmtiles stage ---------------------------------------------------------
+# The optional map from this server (app/routing/tiles.py) cuts each area's
+# tiles out of Protomaps' planet with the pmtiles command: one static Go
+# binary, fetched from its release and checked against the pinned sha256.
+FROM alpine:3.22 AS pmtiles
+
+ARG TARGETARCH
+ARG PMTILES_VERSION=1.31.2
+RUN set -eu; \
+    case "${TARGETARCH:-amd64}" in \
+      amd64) asset="go-pmtiles_${PMTILES_VERSION}_Linux_x86_64.tar.gz"; sum="3ed7dbf4ec2e6dfe5e25b6f70d1ffc932729f93c86db353bf514dd71010a312f" ;; \
+      arm64) asset="go-pmtiles_${PMTILES_VERSION}_Linux_arm64.tar.gz"; sum="f8bd47e7ea866863489cad588fbaf2f31f42e5821f7a03f009b3769f05801cb1" ;; \
+      *) echo "no pmtiles build for ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    wget -q -O /tmp/pmtiles.tar.gz "https://github.com/protomaps/go-pmtiles/releases/download/v${PMTILES_VERSION}/${asset}"; \
+    echo "${sum}  /tmp/pmtiles.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/pmtiles.tar.gz -C /tmp pmtiles; \
+    install -m 0755 /tmp/pmtiles /usr/local/bin/pmtiles; \
+    /usr/local/bin/pmtiles version
+
 # --- runtime stage ---------------------------------------------------------
 FROM python:3.14-alpine AS runtime
 
@@ -56,6 +76,7 @@ WORKDIR /app
 
 COPY --from=builder /install /usr/local
 COPY --from=osmium /install /usr/local
+COPY --from=pmtiles /usr/local/bin/pmtiles /usr/local/bin/pmtiles
 COPY app ./app
 COPY static ./static
 # The language file and the defaults the app reads; never config.yaml or

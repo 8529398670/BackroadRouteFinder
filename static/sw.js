@@ -16,18 +16,26 @@
 // newer style still finds them. OpenFreeMap's style, TileJSON, sprites and
 // fonts are small and kept in OFM network-first.
 //
+// This server's own tiles (/tiles/, app/routes/tiles.py), for those who picked
+// them: the same rule, in SELF_TILES, kept under the URL without its ?v= (the
+// tile set's version, which a new cut changes) so a download outlives a
+// recut. Their tiles.json, fonts and sprites are kept in SELF_STATIC
+// network-first.
+//
 // OpenStreetMap's own tile servers are never cached: their usage policy
 // forbids fetching tiles ahead of use.
 //
 // Every cross-origin request here is a CORS one (OpenFreeMap answers with
 // access-control-allow-origin: *), so the page's Cross-Origin-Embedder-Policy
 // still holds for what comes out of the cache.
-const VERSION = "shell-v1";
+const VERSION = "shell-v2";
 const SHELL = VERSION;
 const OFM = "ofm-static-v1";
 const TILES = "ofm-tiles-v1";
 const NETWORK_TIMEOUT_MS = 4000;
 const OFM_HOST = "tiles.openfreemap.org";
+const SELF_TILES = "self-tiles-v1";
+const SELF_STATIC = "self-static-v1";
 const FIXED = [
   "/",
   "/index.html",
@@ -114,6 +122,12 @@ async function tile( request , url ) {
   return fetch( request );
 }
 
+async function selfTile( request , url ) {
+  const kept = await ( await caches.open( SELF_TILES ) ).match( url.origin + url.pathname );
+  if ( kept ) return kept;
+  return fetch( request );
+}
+
 function isPage( request , url ) {
   return request.mode === "navigate" && !NOT_PAGES.some( ( prefix ) => url.pathname.startsWith( prefix ) );
 }
@@ -131,6 +145,14 @@ self.addEventListener( "fetch" , ( event ) => {
     }
     if ( url.pathname === "/api/language" ) {
       event.respondWith( networkFirst( request , SHELL , "/api/language" ) );
+      return;
+    }
+    if ( url.pathname.startsWith( "/tiles/" ) ) {
+      if ( /^\/tiles\/\d+\/\d+\/\d+\.mvt$/.test( url.pathname ) ) {
+        event.respondWith( selfTile( request , url ) );
+      } else {
+        event.respondWith( networkFirst( request , SELF_STATIC , url.origin + url.pathname ) );
+      }
       return;
     }
     if ( url.pathname.startsWith( "/api/" ) || NOT_PAGES.some( ( prefix ) => url.pathname.startsWith( prefix ) ) ) return;

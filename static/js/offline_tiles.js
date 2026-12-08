@@ -5,7 +5,9 @@
 // the only map here whose terms allow fetching ahead; OpenStreetMap's own tile
 // servers forbid it. Its vector tiles stop at zoom 14 and MapLibre draws them
 // larger past that, and MapLibre runs one zoom below Leaflet (512 px tiles), so
-// Leaflet zoom z needs vector zoom min(z - 1, 14).
+// Leaflet zoom z needs vector zoom min(z - 1, 14). This server's own tiles
+// (Protomaps', settings.vector_max_z 15) go one zoom further, and have no
+// raster.
 //
 // A download is:
 // - the corridor: every tile within width/2 of the line, zoom CORRIDOR_MIN_Z
@@ -27,7 +29,7 @@ const OfflineTiles = {
   // Rough bytes per tile, by zoom, for the estimate before downloading
   // (measured: a 42 km route through Columbus averaged 17 KB a tile; a
   // little over, so the estimate errs on the large side).
-  BYTES: { 14: 20000 , 13: 28000 , 12: 28000 , low: 40000 , raster: 15000 },
+  BYTES: { 15: 35000 , 14: 20000 , 13: 28000 , 12: 28000 , low: 40000 , raster: 15000 },
 
   lon2x( lon , z ) {
     const n = Math.pow( 2 , z );
@@ -115,10 +117,13 @@ const OfflineTiles = {
     return out;
   },
 
-  // What a download takes. settings: { width_m, max_zoom (Leaflet's), overview }.
+  // What a download takes. settings: { width_m, max_zoom (Leaflet's), overview,
+  // vector_max_z (the tiles' own deepest zoom, default VECTOR_MAX_Z), raster
+  // (false: the map has none) }.
   // Answers { vector: ["z/x/y"...], raster: [...], perZoom: { z: count } }.
   plan( line , settings ) {
-    const top = Math.max( this.CORRIDOR_MIN_Z , Math.min( ( settings.max_zoom || 16 ) - 1 , this.VECTOR_MAX_Z ) );
+    const deepest = settings.vector_max_z || this.VECTOR_MAX_Z;
+    const top = Math.max( this.CORRIDOR_MIN_Z , Math.min( ( settings.max_zoom || 16 ) - 1 , deepest ) );
     const vector = new Set();
     this.corridor( line , settings.width_m || 1000 , this.CORRIDOR_MIN_Z , top , vector );
     const raster = new Set();
@@ -128,7 +133,7 @@ const OfflineTiles = {
       while ( overTop > 0 && this.bbox( line , 0 , overTop , 0.1 ).size > this.OVERVIEW_MAX_TILES ) overTop--;
       this.bbox( line , 0 , overTop , 0.1 , vector );
       this.corridor( line , this.OVERVIEW_STRIP_M , this.OVERVIEW_STRIP_Z[ 0 ] , Math.min( this.OVERVIEW_STRIP_Z[ 1 ] , top ) , vector );
-      this.bbox( line , 0 , Math.min( overTop , this.RASTER_MAX_Z ) , 0.1 , raster );
+      if ( settings.raster !== false ) this.bbox( line , 0 , Math.min( overTop , this.RASTER_MAX_Z ) , 0.1 , raster );
     }
     const perZoom = {};
     vector.forEach( ( key ) => { const z = key.split( "/" )[ 0 ]; perZoom[ z ] = ( perZoom[ z ] || 0 ) + 1; } );
@@ -138,7 +143,7 @@ const OfflineTiles = {
   estimate( plan ) {
     let bytes = 0;
     Object.keys( plan.perZoom ).forEach( ( z ) => {
-      const each = this.BYTES[ z ] || ( Number( z ) > 14 ? this.BYTES[ 14 ] : this.BYTES.low );
+      const each = this.BYTES[ z ] || ( Number( z ) > 15 ? this.BYTES[ 15 ] : this.BYTES.low );
       bytes += each * plan.perZoom[ z ];
     } );
     bytes += plan.raster.length * this.BYTES.raster;

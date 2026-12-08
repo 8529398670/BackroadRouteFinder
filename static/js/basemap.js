@@ -19,9 +19,23 @@
 // one an offline download keeps (offline.js, sw.js), and the person's own
 // choice comes back with the signal.
 // MapLibre is about 1.4 MB, so it is loaded only the first time it is needed.
+//
+// Where the picture comes from is the user's too (PlannerPrefs.map_source):
+// "public" is the two above; "self" is this server's own map tiles
+// (app/routes/tiles.py), Protomaps' vector tiles drawn by MapLibre with
+// Protomaps' style (static/vendor/protomaps/basemaps.js), for both label
+// choices, so nothing comes from another site. "self" is offered only once
+// the owner has cut tiles (/tiles/tiles.json answers); until then, or when
+// it stops answering, the public map is shown.
 const Basemap = {
   labels: "local",
+  source: "public",
   override: null,
+  // Navigating an offline download: the source its tiles were kept from.
+  offlineSource: null,
+  // /tiles/tiles.json once it has answered (version, maxzoom), else null.
+  selfInfo: null,
+  selfChecked: null,
   maps: [],
   loading: null,
   // Raster tiles failing this many times within ERROR_WINDOW_MS while
@@ -33,7 +47,34 @@ const Basemap = {
   errors: [],
 
   effective() {
-    return this.override || this.labels;
+    const source = ( this.override && this.offlineSource ) || this.source;
+    return {
+      labels: this.override || this.labels,
+      source: source === "self" && this.selfInfo ? "self" : "public",
+    };
+  },
+
+  // Whether this server has map tiles to offer; asked once per page.
+  checkSelf() {
+    if ( !this.selfChecked ) {
+      this.selfChecked = fetch( "/tiles/tiles.json" , { credentials: "same-origin" } )
+        .then( ( response ) => ( response.ok ? response.json() : null ) )
+        .catch( () => null )
+        .then( ( info ) => {
+          this.selfInfo = info && info.version ? info : null;
+          if ( this.selfInfo ) this.maps.forEach( ( entry ) => this.apply( entry ) );
+          return this.selfInfo;
+        } );
+    }
+    return this.selfChecked;
+  },
+
+  setSource( source ) {
+    const want = source === "self" ? "self" : "public";
+    if ( want === this.source ) return;
+    this.source = want;
+    if ( want === "self" ) this.checkSelf();
+    this.maps.forEach( ( entry ) => this.apply( entry ) );
   },
 
   // "english" forces the vector map whatever the person chose; null gives
@@ -45,7 +86,9 @@ const Basemap = {
   },
 
   // Navigate, while driving: switch to the downloaded map when the signal goes.
-  watchOffline( on ) {
+  // source: the one an offline download kept its tiles from, if driving one.
+  watchOffline( on , source ) {
+    this.offlineSource = on && source ? source : null;
     if ( !this.offlineHandlers ) {
       this.offlineHandlers = {
         offline: () => { if ( this.watching ) this.goOffline(); },
@@ -65,8 +108,10 @@ const Basemap = {
 
   goOffline() {
     if ( this.override === "english" ) return;
+    const before = this.effective();
     this.setOverride( "english" );
-    if ( this.labels !== "english" ) Dom.toast( I18n.get( "navigate.offline_map" ) , "ok" );
+    const after = this.effective();
+    if ( before.labels !== after.labels || before.source !== after.source ) Dom.toast( I18n.get( "navigate.offline_map" ) , "ok" );
   },
 
   tileFailed() {
@@ -78,7 +123,7 @@ const Basemap = {
 
   // Put the current picture under map; it follows later Basemap.set calls.
   add( map ) {
-    const entry = { map: map , layer: null , labels: null };
+    const entry = { map: map , layer: null , shown: null };
     this.maps.push( entry );
     this.apply( entry );
   },
@@ -92,20 +137,25 @@ const Basemap = {
 
   async apply( entry ) {
     const want = this.effective();
-    if ( entry.labels === want ) return;
+    const key = want.source + ":" + want.labels;
+    if ( entry.shown === key ) return;
     let layer;
-    if ( want === "english" ) {
+    if ( want.source === "self" || want.labels === "english" ) {
       try {
         await this.loadMapLibre();
       } catch ( error ) {
         App.showError( I18n.get( "plan.map_labels_failed" ) );
         return;
       }
-      if ( this.effective() !== want ) return;
-      layer = new this.VectorLayer( {
-        style: "https://tiles.openfreemap.org/styles/liberty",
-        attribution: I18n.get( "plan.map_attribution_english" ),
-      } );
+      const now = this.effective();
+      if ( now.source + ":" + now.labels !== key ) return;
+      layer = want.source === "self"
+        ? new this.VectorLayer( { style: this.selfStyle( want.labels ) , attribution: I18n.get( "plan.map_attribution_self" ) } )
+        : new this.VectorLayer( {
+          style: "https://tiles.openfreemap.org/styles/liberty",
+          attribution: I18n.get( "plan.map_attribution_english" ),
+        } );
+      if ( want.source === "self" ) layer.on( "tileerror" , () => this.tileFailed() );
     } else {
       layer = L.tileLayer( "https://tile.openstreetmap.org/{z}/{x}/{y}.png" , {
         maxZoom: 19,
@@ -119,7 +169,7 @@ const Basemap = {
     }
     if ( entry.layer ) entry.map.removeLayer( entry.layer );
     entry.layer = layer;
-    entry.labels = want;
+    entry.shown = key;
     layer.addTo( entry.map );
     // Below the routes and pins, which live in their own layer groups.
     if ( layer.bringToBack ) layer.bringToBack();
@@ -138,7 +188,7 @@ const Basemap = {
       css.rel = "stylesheet";
       css.href = "/vendor/maplibre/maplibre-gl.css";
       document.head.appendChild( css );
-      this.loading = script( "/vendor/maplibre/maplibre-gl-csp.js" )
+      this.loading = Promise.all( [ script( "/vendor/maplibre/maplibre-gl-csp.js" ) , script( "/vendor/protomaps/basemaps.js" ) ] )
         .then( () => {
           // The CSP build: the worker is a file of ours, not a blob.
           maplibregl.setWorkerUrl( "/vendor/maplibre/maplibre-gl-csp-worker.js" );
@@ -147,6 +197,46 @@ const Basemap = {
         .catch( ( error ) => { this.loading = null; throw error; } );
     }
     return this.loading;
+  },
+
+  // This server's map: Protomaps' "light" style over /tiles/. Tile URLs carry
+  // the tile set's version, so a new cut is fetched afresh (the service
+  // worker keeps downloaded tiles without it: sw.js).
+  selfStyle( labels ) {
+    const origin = window.location.origin;
+    const info = this.selfInfo || { version: "0" , maxzoom: 15 };
+    let layers = basemaps.layers( "protomaps" , basemaps.namedFlavor( "light" ) , { lang: "en" } );
+    if ( labels !== "english" ) layers = layers.map( ( layer ) => this.localNames( layer ) );
+    return {
+      version: 8,
+      glyphs: origin + "/tiles/fonts/{fontstack}/{range}.pbf",
+      sprite: origin + "/tiles/sprites/v4/light",
+      sources: {
+        protomaps: {
+          type: "vector",
+          tiles: [ origin + "/tiles/{z}/{x}/{y}.mvt?v=" + encodeURIComponent( info.version ) ],
+          minzoom: 0,
+          maxzoom: info.maxzoom || 15,
+          attribution: I18n.get( "plan.map_attribution_self" ),
+        },
+      },
+      layers: layers,
+    };
+  },
+
+  // "local": each name as the map's own data has it, with no English line.
+  // Protomaps' label expressions pick name:en and the local script apart;
+  // every part of one that reads name:en (and is not a road number, ref) is
+  // swapped for the plain name.
+  localNames( layer ) {
+    if ( !layer.layout || !layer.layout[ "text-field" ] ) return layer;
+    const swap = ( expr ) => {
+      if ( !Array.isArray( expr ) ) return expr;
+      const text = JSON.stringify( expr );
+      if ( text.includes( "\"name:en\"" ) && !text.includes( "\"ref" ) ) return [ "coalesce" , [ "get" , "name" ] , [ "get" , "pgf:name" ] ];
+      return expr.map( swap );
+    };
+    return Object.assign( {} , layer , { layout: Object.assign( {} , layer.layout , { "text-field": swap( layer.layout[ "text-field" ] ) } ) } );
   },
 
   // A Leaflet layer that is a MapLibre map behind the Leaflet one.
@@ -168,6 +258,8 @@ const Basemap = {
         this.box = box;
         this.gl = new maplibregl.Map( Object.assign( { container: box , style: this.options.style ,
           interactive: false , attributionControl: false , fadeDuration: 0 } , this.view() ) );
+        // A tile that would not load (no signal): Basemap.tileFailed counts them.
+        this.gl.on( "error" , ( event ) => { if ( event && event.tile ) this.fire( "tileerror" ); } );
         map.on( "move zoom rotate viewreset" , this.sync , this );
         map.on( "zoomanim" , this.zoomTo , this );
         map.on( "resize" , this.resize , this );
