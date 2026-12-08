@@ -212,6 +212,7 @@ const App = {
     loading.push( Planner.init( me ) );
     loading.push( SavedRoutes.init( me ) );
     Navigate.init();
+    LiveNav.init();
     loading.push( Offline.init() );
     this.registerWorker();
     loading.push( ProviderKeys.init( me ) );

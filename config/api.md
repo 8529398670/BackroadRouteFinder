@@ -3190,6 +3190,7 @@ Can the server do real work
 | Method | Path | Summary | Who may call |
 |---|---|---|---|
 | GET | [`/api/geocode`](#get-apigeocode) | Search for a place | browser session or API key, anyone signed in |
+| POST | [`/api/live/resolve`](#post-apiliveresolve) | Turn a map link into a destination | browser session or API key, anyone signed in |
 | POST | [`/api/planner/map-labels`](#post-apiplannermap-labels) | Change your map's labels | browser session or API key, anyone signed in |
 | POST | [`/api/planner/map-source`](#post-apiplannermap-source) | Change where your map comes from | browser session or API key, anyone signed in |
 | GET | [`/api/planner/places`](#get-apiplannerplaces) | Your recent places | browser session or API key, anyone signed in |
@@ -3224,6 +3225,32 @@ Addresses and places matching q, anywhere, those in the map in view (near) first
 | Field | Type | Required | Limits | Description |
 |---|---|---|---|---|
 | `places` | array of [`Place`](#place) | yes |  |  |
+
+### POST /api/live/resolve
+
+Turn a map link into a destination
+
+Finds the point a Google Maps or Apple Maps link (or shared text with one in it) means. Short links are followed by the server, https and map hosts only. A link with a place name but no coordinates is looked up like GET /api/geocode (404 while place search is off, or when nothing is found); 400 when the text holds no map link or it could not be followed (not https, not a map site, too many redirects, unreachable).
+
+|  |  |
+|---|---|
+| Who may call | browser session or API key, anyone signed in |
+| Errors | 400, 401, 403, 404, 429, 503 |
+
+**Request body**
+
+| Field | Type | Required | Limits | Description |
+|---|---|---|---|---|
+| `csrf_token` | string | no |  | From GET /api/me. Browser sessions only. |
+| `text` | string | yes | 1 to 2000 characters | A Google Maps or Apple Maps link, or shared text containing one. |
+
+**Reply 200**: Success
+
+| Field | Type | Required | Limits | Description |
+|---|---|---|---|---|
+| `label` | string | yes |  | The place's name where the link or place search gave one; empty otherwise. |
+| `lat` | number | yes |  |  |
+| `lon` | number | yes |  |  |
 
 ### POST /api/planner/map-labels
 

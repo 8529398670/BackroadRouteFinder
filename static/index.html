@@ -71,7 +71,8 @@
       </div>
       <div class="offcanvas-body">
         <nav id="sidebar-nav" class="nav nav-pills flex-column w-100 gap-1" data-i18n-attr="aria-label:nav.sidebar_label">
-          <!-- The planner first: it is what the app is for. -->
+          <!-- Live first: drive to a target that can change any time. Then the planner. -->
+          <a class="nav-link" href="/live" data-nav="live"><i class="bi bi-broadcast" aria-hidden="true"></i><span data-i18n="nav.live"></span></a>
           <a class="nav-link" href="/plan" data-nav="plan"><i class="bi bi-signpost-split" aria-hidden="true"></i><span data-i18n="nav.plan"></span></a>
           <a class="nav-link" href="/routes" data-nav="routes"><i class="bi bi-bookmark-star" aria-hidden="true"></i><span data-i18n="nav.routes"></span></a>
           <a class="nav-link" href="/settings" data-nav="my-settings"><i class="bi bi-gear" aria-hidden="true"></i><span data-i18n="nav.my_settings"></span></a>
@@ -223,6 +224,31 @@
         <!-- The route planner (planner.js, map.js, export.js). The controls are a
              toolbar of dropdowns above the map, so the map has the full width;
              the route's summary follows the map. -->
+        <!-- Live (live_nav.js): no stops to plan or route to save. A target that
+             can change any time (an address, coordinates, a Google or Apple Maps
+             link, a tap on the map), every route the planner's options give from
+             where the car is now, and Navigate's guidance (#nav-live, moved in
+             here while this screen shows) on the one picked. -->
+        <section class="view view-full" data-view="live" data-path="/live" id="live-panel">
+          <h2 class="visually-hidden" data-i18n="live.heading"></h2>
+          <form id="live-form" class="d-flex gap-1 mb-2" role="search" autocomplete="off">
+            <div class="live-target flex-grow-1">
+              <div class="input-group">
+                <span class="input-group-text"><i class="bi bi-flag-fill" aria-hidden="true"></i></span>
+                <input id="live-target" type="search" class="form-control" maxlength="2000" data-i18n-attr="placeholder:live.target_placeholder,aria-label:live.target_label" enterkeyhint="go" />
+                <button id="live-clear" type="button" class="btn btn-outline-secondary" data-i18n-attr="title:live.clear,aria-label:live.clear" hidden><i class="bi bi-x-lg" aria-hidden="true"></i></button>
+              </div>
+              <div id="live-results" class="list-group shadow live-results" hidden></div>
+            </div>
+            <button id="live-paste" type="button" class="btn btn-outline-secondary" data-i18n-attr="title:live.paste,aria-label:live.paste"><i class="bi bi-clipboard" aria-hidden="true"></i></button>
+            <button id="live-refresh" type="button" class="btn btn-outline-secondary" data-i18n-attr="title:live.refresh,aria-label:live.refresh"><i class="bi bi-arrow-clockwise" aria-hidden="true"></i></button>
+            <button id="live-options" type="button" class="btn btn-outline-secondary" data-bs-toggle="offcanvas" data-bs-target="#plan-settings" aria-controls="plan-settings" data-i18n-attr="title:live.options,aria-label:live.options"><i class="bi bi-sliders" aria-hidden="true"></i></button>
+          </form>
+          <p id="live-status" class="small text-body-secondary mb-1" role="status" aria-live="polite"></p>
+          <div id="live-routes" class="live-routes mb-2" role="group" data-i18n-attr="aria-label:live.routes_label" hidden></div>
+          <div id="live-guide"></div>
+        </section>
+
         <section class="view view-full" data-view="plan" data-path="/plan" id="plan-panel">
           <h2 class="visually-hidden" data-i18n="plan.heading"></h2>
           <p id="plan-map-status" class="alert alert-warning mb-0" role="status" hidden></p>
@@ -420,33 +446,6 @@
               </div>
             </div>
           </div>
-          <!-- The route settings on a phone: the toolbar's four menus as one panel. -->
-          <div class="offcanvas offcanvas-start" tabindex="-1" id="plan-settings" aria-labelledby="plan-settings-title">
-            <div class="offcanvas-header border-bottom">
-              <h2 class="offcanvas-title h5" id="plan-settings-title" data-i18n="plan.settings_button"></h2>
-              <button type="button" class="btn-close" data-bs-dismiss="offcanvas" data-i18n-attr="aria-label:nav.close"></button>
-            </div>
-            <div class="offcanvas-body p-0">
-              <div class="accordion accordion-flush" id="plan-settings-accordion">
-                <div class="accordion-item">
-                  <h3 class="accordion-header"><button class="accordion-button" type="button" data-bs-toggle="collapse" data-bs-target="#plan-slot-stops" aria-expanded="true" aria-controls="plan-slot-stops"><i class="bi bi-geo-alt me-2" aria-hidden="true"></i><span data-i18n="plan.stops_heading"></span></button></h3>
-                  <div id="plan-slot-stops" class="accordion-collapse collapse show" data-bs-parent="#plan-settings-accordion"><div class="accordion-body" data-slot="stops"></div></div>
-                </div>
-                <div class="accordion-item">
-                  <h3 class="accordion-header"><button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#plan-slot-how" aria-expanded="false" aria-controls="plan-slot-how"><i class="bi bi-sliders me-2" aria-hidden="true"></i><span data-i18n="plan.options_heading"></span></button></h3>
-                  <div id="plan-slot-how" class="accordion-collapse collapse" data-bs-parent="#plan-settings-accordion"><div class="accordion-body" data-slot="how"></div></div>
-                </div>
-                <div class="accordion-item">
-                  <h3 class="accordion-header"><button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#plan-slot-sources" aria-expanded="false" aria-controls="plan-slot-sources"><i class="bi bi-hdd-stack me-2" aria-hidden="true"></i><span data-i18n="plan.sources_heading"></span></button></h3>
-                  <div id="plan-slot-sources" class="accordion-collapse collapse" data-bs-parent="#plan-settings-accordion"><div class="accordion-body" data-slot="sources"></div></div>
-                </div>
-                <div class="accordion-item">
-                  <h3 class="accordion-header"><button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#plan-slot-alternatives" aria-expanded="false" aria-controls="plan-slot-alternatives"><i class="bi bi-collection me-2" aria-hidden="true"></i><span data-i18n="plan.alternatives_label"></span></button></h3>
-                  <div id="plan-slot-alternatives" class="accordion-collapse collapse" data-bs-parent="#plan-settings-accordion"><div class="accordion-body" data-slot="alternatives"></div></div>
-                </div>
-              </div>
-            </div>
-          </div>
           <div class="row g-3">
             <div class="col-12">
               <section class="card plan-map-card position-relative">
@@ -514,7 +513,7 @@
                 <span id="nav-eta" class="text-body-secondary ms-2"></span>
               </div>
               <div class="col-12 col-md-auto d-flex flex-wrap align-items-center gap-2">
-                <div class="form-check form-switch mb-0 me-1">
+                <div class="form-check form-switch mb-0 me-1 nav-auto-switch">
                   <input class="form-check-input" type="checkbox" role="switch" id="nav-auto" />
                   <label class="form-check-label small" for="nav-auto" data-i18n="navigate.auto_reroute"></label>
                 </div>
@@ -1645,6 +1644,36 @@
     </div>
   </div>
 
+  <!-- The route settings on a phone (and on the Live screen at any width): the
+       planner toolbar's four menus as one panel. Out here so a hidden screen
+       never hides it. -->
+  <div class="offcanvas offcanvas-start" tabindex="-1" id="plan-settings" aria-labelledby="plan-settings-title">
+    <div class="offcanvas-header border-bottom">
+      <h2 class="offcanvas-title h5" id="plan-settings-title" data-i18n="plan.settings_button"></h2>
+      <button type="button" class="btn-close" data-bs-dismiss="offcanvas" data-i18n-attr="aria-label:nav.close"></button>
+    </div>
+    <div class="offcanvas-body p-0">
+      <div class="accordion accordion-flush" id="plan-settings-accordion">
+        <div class="accordion-item" id="plan-settings-stops">
+          <h3 class="accordion-header"><button class="accordion-button" type="button" data-bs-toggle="collapse" data-bs-target="#plan-slot-stops" aria-expanded="true" aria-controls="plan-slot-stops"><i class="bi bi-geo-alt me-2" aria-hidden="true"></i><span data-i18n="plan.stops_heading"></span></button></h3>
+          <div id="plan-slot-stops" class="accordion-collapse collapse show" data-bs-parent="#plan-settings-accordion"><div class="accordion-body" data-slot="stops"></div></div>
+        </div>
+        <div class="accordion-item">
+          <h3 class="accordion-header"><button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#plan-slot-how" aria-expanded="false" aria-controls="plan-slot-how"><i class="bi bi-sliders me-2" aria-hidden="true"></i><span data-i18n="plan.options_heading"></span></button></h3>
+          <div id="plan-slot-how" class="accordion-collapse collapse" data-bs-parent="#plan-settings-accordion"><div class="accordion-body" data-slot="how"></div></div>
+        </div>
+        <div class="accordion-item">
+          <h3 class="accordion-header"><button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#plan-slot-sources" aria-expanded="false" aria-controls="plan-slot-sources"><i class="bi bi-hdd-stack me-2" aria-hidden="true"></i><span data-i18n="plan.sources_heading"></span></button></h3>
+          <div id="plan-slot-sources" class="accordion-collapse collapse" data-bs-parent="#plan-settings-accordion"><div class="accordion-body" data-slot="sources"></div></div>
+        </div>
+        <div class="accordion-item">
+          <h3 class="accordion-header"><button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#plan-slot-alternatives" aria-expanded="false" aria-controls="plan-slot-alternatives"><i class="bi bi-collection me-2" aria-hidden="true"></i><span data-i18n="plan.alternatives_label"></span></button></h3>
+          <div id="plan-slot-alternatives" class="accordion-collapse collapse" data-bs-parent="#plan-settings-accordion"><div class="accordion-body" data-slot="alternatives"></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- The Navigate screen's step list (navigate.js). Out here so a hidden
        screen never hides it. -->
   <div class="offcanvas offcanvas-end" tabindex="-1" id="nav-steps-panel" aria-labelledby="nav-steps-title">
@@ -1701,6 +1730,7 @@
   <script src="/js/offline.js"></script>
   <script src="/js/planner.js"></script>
   <script src="/js/navigate.js"></script>
+  <script src="/js/live_nav.js"></script>
   <script src="/js/viewer.js"></script>
   <script src="/js/providers.js"></script>
   <script src="/js/mapdata.js"></script>

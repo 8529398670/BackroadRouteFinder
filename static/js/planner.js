@@ -105,6 +105,10 @@ const Planner = {
     window.addEventListener( "nav" , ( event ) => {
       if ( event.detail.screen !== "plan" ) return;
       window.setTimeout( () => RouteMap.resize() , 0 );
+      if ( this.planDirty ) {
+        this.planDirty = false;
+        this.schedulePlan();
+      }
       this.openLinkInPath();
     } );
     window.addEventListener( "resize" , () => RouteMap.resize() );
@@ -287,6 +291,7 @@ const Planner = {
   },
 
   apply( state , fit ) {
+    const optionsBefore = JSON.stringify( this.options );
     this.stops = this.copyPoints( state.stops );
     this.loopPoints = this.copyPoints( state.loopPoints );
     this.options = this.copyOptions( state.options );
@@ -300,6 +305,7 @@ const Planner = {
     this.renderStops();
     this.renderOptions();
     this.schedulePlan( fit );
+    if ( JSON.stringify( this.options ) !== optionsBefore ) window.dispatchEvent( new CustomEvent( "planner-options" ) );
   },
 
   change( labelKey , mutate , merge , fit ) {
@@ -1093,21 +1099,34 @@ const Planner = {
   // so every control keeps its id and listeners.
   SETTINGS_SECTIONS: [ "stops" , "how" , "sources" , "alternatives" ],
 
+  // The Live screen has no toolbar: while it shows, the bodies stay in the
+  // panel at every width (settingsInPanel).
+  settingsForced: false,
+
   initSettingsPanel() {
     const wide = window.matchMedia( "(min-width: 992px)" );
-    const place = () => {
+    this.placeSettings = () => {
+      const inPanel = this.settingsForced || !wide.matches;
       this.SETTINGS_SECTIONS.forEach( ( name ) => {
         const body = Dom.get( "plan-body-" + name );
-        const home = wide.matches ? Dom.get( "plan-menu-" + name ) : document.querySelector( "#plan-settings [data-slot=" + name + "]" );
+        const home = inPanel ? document.querySelector( "#plan-settings [data-slot=" + name + "]" ) : Dom.get( "plan-menu-" + name );
         if ( body && home && body.parentNode !== home ) home.appendChild( body );
       } );
-      if ( wide.matches ) {
+      if ( !inPanel ) {
         const panel = bootstrap.Offcanvas.getInstance( Dom.get( "plan-settings" ) );
         if ( panel ) panel.hide();
       }
     };
-    place();
-    wide.addEventListener( "change" , place );
+    this.placeSettings();
+    wide.addEventListener( "change" , this.placeSettings );
+  },
+
+  settingsInPanel( on ) {
+    this.settingsForced = on;
+    if ( this.placeSettings ) this.placeSettings();
+    // Live has no stops of its own: the panel opens on the options instead.
+    Dom.show( Dom.get( "plan-settings-stops" ) , !on );
+    if ( on ) bootstrap.Collapse.getOrCreateInstance( Dom.get( "plan-slot-how" ) , { toggle: false } ).show();
   },
 
   // Under "Routes to offer": how many came back when fewer than asked for,
@@ -1186,8 +1205,30 @@ const Planner = {
     };
   },
 
+  // A POST /api/route body for these waypoints with the options as they are
+  // (the Live screen plans with the same options as this one).
+  requestBody( waypoints , sources ) {
+    const options = this.options;
+    const body = {
+      waypoints: waypoints,
+      penalty: options.backroads ? options.penalty : 1,
+      road_rules: options.road_rules,
+      road_factors: options.road_factors,
+      compare_fastest: options.backroads && options.compare_fastest,
+      sources: sources || this.usableSources(),
+      alternatives: options.alternatives || 1,
+    };
+    if ( options.off_map_engines !== false ) body.off_map = "engines";
+    return body;
+  },
+
   schedulePlan( fit ) {
     window.clearTimeout( this.planTimer );
+    // Options changed from another screen (Live): plan once this one opens.
+    if ( Nav.shown && Nav.shown !== "plan" ) {
+      this.planDirty = true;
+      return;
+    }
     this.planTimer = window.setTimeout( () => this.plan( fit ) , 250 );
   },
 
@@ -1217,18 +1258,12 @@ const Planner = {
       return;
     }
     const loop = this.isLoop();
-    const body = {
-      waypoints: loop
+    const body = this.requestBody(
+      loop
         ? ( this.loopUsesStart() ? [ { lat: this.loopPoints[ 1 ].lat , lon: this.loopPoints[ 1 ].lon } ] : [] )
         : this.stops.filter( Boolean ).map( ( stop ) => ( { lat: stop.lat , lon: stop.lon } ) ),
-      penalty: options.backroads ? options.penalty : 1,
-      road_rules: options.road_rules,
-      road_factors: options.road_factors,
-      compare_fastest: options.backroads && options.compare_fastest,
-      sources: sources,
-      alternatives: options.alternatives || 1,
-    };
-    if ( options.off_map_engines !== false ) body.off_map = "engines";
+      sources,
+    );
     if ( loop ) body.loop = this.loopSpec();
     this.lastBody = body;
     if ( this.shape.length ) body.shape = this.shape.map( ( point ) => ( { lat: point.lat , lon: point.lon , leg: point.leg } ) );

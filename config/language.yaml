@@ -31,6 +31,7 @@ nav:
   page_title: "{screen} · {app}"
   # Foot of the sidebar, for admins.
   version: "Version {version}"
+  live: "Live"
   plan: "Plan a route"
   routes: "Saved routes"
   my_settings: "Settings"
@@ -505,6 +506,41 @@ navigate:
   compass_denied: "Compass access was turned down: the map turns only while moving."
   reroute_offline: "No connection, so no new route. Head back to the line; it will reroute when the signal is back."
   offline_map: "No signal: showing the downloaded map."
+
+# The Live screen (static/js/live_nav.js): drive to a target that can change
+# any time, from wherever the car is, with every route on offer.
+live:
+  heading: "Live"
+  target_label: "Where to"
+  target_placeholder: "Address, lat, long, Google or Apple Maps link, or tap the map"
+  clear: "Clear the target"
+  paste: "Paste a link or place"
+  refresh: "Plan every route again now"
+  options: "Route options"
+  routes_label: "Routes on offer"
+  no_target: "Set a target to see every way there. Tap the map to drop one."
+  no_gps: "Waiting for your position before planning…"
+  planning: "Planning every route from here…"
+  updating: "Updating our routes…"
+  resolving: "Reading the link…"
+  updated: "Updated {time}"
+  failed: "Couldn't plan: {message}"
+  none: "No route to there from here."
+  offline: "No connection: driving the route you have; it updates when the signal is back."
+  go_here: "Go here"
+  tap_cancel: "Cancel"
+  dropped_pin: "Dropped pin {lat}, {lon}"
+  coords: "{lat}, {lon}"
+  fastest: "quickest"
+  slower: "+{time}"
+  age: "{min} min ago"
+  following: "Following {route}"
+  switched: "Now {route}"
+  arrived: "You have arrived. Set a new target any time."
+  paste_failed: "Nothing to paste: allow clipboard access or paste into the box."
+  shared_target: "Target from a shared link"
+  search_failed: "Couldn't search: {message}"
+  bad_link: "Couldn't read that link: {message}"
 
 # Routes downloaded for driving with no signal (offline.js).
 offline:

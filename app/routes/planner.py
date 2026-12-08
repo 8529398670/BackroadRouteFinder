@@ -19,7 +19,7 @@ from app.models import saved_routes
 from app.models.users import get_owner_id
 from app.routes.helpers import Refused, get_config, get_store
 from app.models import provider_keys
-from app.routing import classes, costs, geocode, loop, match, regions, router, sources, steps
+from app.routing import classes, costs, geocode, loop, maplinks, match, regions, router, sources, steps
 from app.routing import maps as map_set
 from app.routing.providers import ENGINES, OURS
 from app.routing.search import NoRoute
@@ -744,6 +744,50 @@ def search_places(request: Request, body: Geocode) -> GeocodeReply:
     except geocode.GeocodeError as error:
         raise Refused(503, str(error)) from None
     return GeocodeReply(places=[Place(name=p.name, lat=p.lat, lon=p.lon) for p in found])
+
+
+# --- live navigation: a shared map link -> a destination -------------------------
+
+class LiveResolve(RequestType):
+    text: Annotated[str, Meta(min_length=1, max_length=2000, description="A Google Maps or Apple Maps link, or shared text containing one.",
+                              extra={"error": "send 1-2000 characters"})]
+
+
+class LiveResolveReply(Reply):
+    lat: float
+    lon: float
+    label: Annotated[str, Meta(description="The place's name where the link or place search gave one; empty otherwise.")]
+
+
+@route(
+    "POST /api/live/resolve", summary="Turn a map link into a destination",
+    tag="Planner", errors=(400, 404),
+    description="Finds the point a Google Maps or Apple Maps link (or shared text with one in it) means. Short links "
+    "are followed by the server, https and map hosts only. A link with a place name but no coordinates is looked up "
+    "like GET /api/geocode (404 while place search is off, or when nothing is found); 400 when the text holds no "
+    "map link or it could not be followed (not https, not a map site, too many redirects, unreachable).",
+)
+def live_resolve(request: Request, body: LiveResolve) -> LiveResolveReply:
+    try:
+        found = maplinks.resolve(body.text)
+    except maplinks.MapLinkError as error:
+        raise Refused(400, str(error), field="text") from None
+    if found is None:
+        raise Refused(400, "that is not a Google Maps or Apple Maps link", field="text")
+    if isinstance(found, maplinks.Point):
+        return LiveResolveReply(lat=found.lat, lon=found.lon, label=found.label)
+    base = get_config(request).file.routing.geocoder_url
+    if not base:
+        raise Refused(404, "place search is switched off")
+    shown = _maps(request).shown()
+    near = list(shown.bbox) if shown is not None else []
+    try:
+        places = geocode.search(base, found.text, near, limit=1)
+    except geocode.GeocodeError:
+        raise Refused(404, "the place in that link could not be looked up") from None
+    if not places:
+        raise Refused(404, "no place found")
+    return LiveResolveReply(lat=places[0].lat, lon=places[0].lon, label=places[0].name)
 
 
 # --- planner defaults ---------------------------------------------------------

@@ -21,6 +21,13 @@
 // heading-up one that follows the car like a car's own GPS: a MapLibre map of
 // its own (Leaflet cannot tilt), over the Leaflet one, drawing the route
 // itself. Everything else (the turn card, prompts, rerouting) is shared.
+//
+// The Live screen (live_nav.js) drives through this too, with its own panel
+// (#nav-live moved into it) and a trip marked live: the other routes it
+// offers are trip.others (tappable, each with its pick), leaving the line and
+// arriving go to LiveNav, which plans with every engine, and a live trip is
+// not kept for a reload (Live plans again from its target). previewing: Live
+// with no target yet, a map following the car and nothing to drive.
 const Navigate = {
   STORAGE: "navigate-trip",
   MUTE: "navigate-muted",
@@ -81,12 +88,23 @@ const Navigate = {
   host: null,
   gl: null,
   glLoading: null,
+  previewing: false,
+  // Set by the Live screen: a tap on the map (lat, lon), a tap on another route (its pick).
+  tapHandler: null,
+  pickHandler: null,
+
+  isLive() {
+    return Boolean( this.trip && this.trip.live );
+  },
 
   init() {
     this.map = null;
     Dom.get( "nav-stop" ).addEventListener( "click" , () => this.stop() );
     Dom.get( "nav-recenter" ).addEventListener( "click" , () => this.recenter() );
-    Dom.get( "nav-reroute" ).addEventListener( "click" , () => this.reroute( true ) );
+    Dom.get( "nav-reroute" ).addEventListener( "click" , () => {
+      if ( this.isLive() ) LiveNav.offRoute( Gps.last , true );
+      else this.reroute( true );
+    } );
     const mute = Dom.get( "nav-mute" );
     mute.addEventListener( "click" , () => {
       this.setMuted( !this.muted() );
@@ -110,7 +128,7 @@ const Navigate = {
     // Signal back after a reroute that could not happen: try it now.
     window.addEventListener( "online" , () => {
       this.renderOffline();
-      if ( this.active && this.pendingReroute ) {
+      if ( this.active && this.pendingReroute && !this.isLive() ) {
         this.pendingReroute = false;
         this.reroute( true );
       }
@@ -141,12 +159,19 @@ const Navigate = {
 
   // --- the trip ------------------------------------------------------------------
 
-  // From the planner: drive this (Planner.navigation's shape).
-  start( trip ) {
+  // From the planner: drive this (Planner.navigation's shape). stay: the
+  // Live screen, which shows the guidance in its own panel.
+  start( trip , opts ) {
+    const stay = Boolean( opts && opts.stay );
     // From the Navigate button's tap: iOS only asks for the compass then.
     this.askCompass();
+    // Any other trip ends a live one.
+    if ( !trip.live && typeof LiveNav !== "undefined" ) LiveNav.end();
+    // A live trip is not kept for a reload: drop an older one that was.
+    if ( trip.live ) window.sessionStorage.removeItem( this.STORAGE );
     this.load( trip );
     this.save();
+    if ( stay ) return;
     if ( this.host ) {
       this.host.drive();
       this.show();
@@ -172,7 +197,22 @@ const Navigate = {
     this.driveZoom = null;
   },
 
+  // Live: another of the routes on offer, at once and mid-drive; the car is
+  // found on its line by the next fix. quiet: the same way, planned again
+  // (a refresh), so a turn already announced is not announced again.
+  swap( trip , quiet ) {
+    this.load( trip );
+    if ( !this.map ) return;
+    this.drawTrip( false );
+    this.drawDone();
+    this.render();
+    this.hush = Boolean( quiet );
+    if ( Gps.last ) this.onFix( Gps.last );
+    this.hush = false;
+  },
+
   save() {
+    if ( this.isLive() ) return;
     try {
       window.sessionStorage.setItem( this.STORAGE , JSON.stringify( this.trip ) );
     } catch ( error ) {
@@ -191,6 +231,7 @@ const Navigate = {
   },
 
   stop() {
+    const live = this.isLive();
     this.active = false;
     this.trip = null;
     window.sessionStorage.removeItem( this.STORAGE );
@@ -202,8 +243,40 @@ const Navigate = {
     if ( window.speechSynthesis ) window.speechSynthesis.cancel();
     this.release();
     this.render();
-    if ( this.host ) this.host.leave();
+    if ( live ) LiveNav.stopped();
+    else if ( this.host ) this.host.leave();
     else Nav.go( Nav.pathOf( "routes" ) );
+  },
+
+  // Live is leaving its trip (a new target, or another screen's trip): no
+  // spoken goodbye, no screen change.
+  drop() {
+    if ( !this.isLive() ) return;
+    this.active = false;
+    this.trip = null;
+    this.offCount = 0;
+    Gps.stop( "navigate" );
+    Dom.show( Dom.get( "nav-off-route" ) , false );
+    if ( this.routeLayer ) {
+      this.routeLayer.clearLayers();
+      this.doneLayer.clearLayers();
+      this.pinLayer.clearLayers();
+    }
+    const empty = { type: "FeatureCollection" , features: [] };
+    [ "nav-others" , "nav-route" , "nav-done" ].forEach( ( id ) => {
+      const source = this.gl && this.gl.getSource( id );
+      if ( source ) source.setData( empty );
+    } );
+    ( this.glPins || [] ).forEach( ( pin ) => pin.remove() );
+    this.glPins = [];
+    this.render();
+  },
+
+  // Live with nothing to drive: the map follows the car.
+  previewFix( fix ) {
+    if ( !this.map || this.active || !fix ) return;
+    this.follow( fix , true );
+    this.me.update( this.dotFix( fix ) );
   },
 
   // The route's own steps, or (a route planned before steps existed) just
@@ -248,6 +321,17 @@ const Navigate = {
   // trip there is nothing to show here, so go to the saved routes.
   show() {
     this.render();
+    if ( !this.active && this.previewing ) {
+      this.ensureMap();
+      this.renderView();
+      if ( this.driveOn() ) this.ensureDrive();
+      window.setTimeout( () => {
+        this.map.invalidateSize();
+        if ( this.gl ) this.gl.resize();
+        if ( Gps.last ) this.previewFix( Gps.last );
+      } , 0 );
+      return;
+    }
     if ( !this.active ) {
       if ( this.host ) this.host.leave();
       else Nav.go( Nav.pathOf( "routes" ) );
@@ -280,11 +364,12 @@ const Navigate = {
     this.pinLayer = L.layerGroup().addTo( this.map );
     this.me = Gps.dot( this.map );
     this.map.setView( [ 40.3 , -82.8 ] , 7 );
+    this.map.on( "click" , ( event ) => { if ( this.tapHandler ) this.tapHandler( event.latlng.lat , event.latlng.lng ); } );
     // Moving the map by hand stops it following until Recenter.
     this.map.on( "dragstart" , () => { this.following = false; this.renderRecenter(); } );
   },
 
-  drawTrip() {
+  drawTrip( fit ) {
     this.drawn = true;
     const styles = getComputedStyle( document.documentElement );
     const back = styles.getPropertyValue( "--plan-back" ).trim() || "#198754";
@@ -295,7 +380,16 @@ const Navigate = {
     // with: faint and dashed behind the one being driven, as the planner shows them.
     const fastest = styles.getPropertyValue( "--plan-fastest" ).trim() || "#6c757d";
     ( this.trip.others || [] ).forEach( ( other ) => other.runs.forEach( ( run ) => {
+      const pickable = this.pickHandler && other.pick !== undefined;
       this.routeLayer.addLayer( L.polyline( run.coords , { color: fastest , weight: 4 , opacity: 0.6 , dashArray: "6 8" , interactive: false } ) );
+      if ( !pickable ) return;
+      // A wide see-through line on top, so a finger can hit it.
+      const hit = L.polyline( run.coords , { color: fastest , weight: 22 , opacity: 0 , interactive: true } );
+      hit.on( "click" , ( event ) => {
+        L.DomEvent.stopPropagation( event );
+        this.pickHandler( other.pick );
+      } );
+      this.routeLayer.addLayer( hit );
     } ) );
     this.trip.route.runs.forEach( ( run ) => this.routeLayer.addLayer( L.polyline( run.coords , { color: "#ffffff" , weight: 11 , opacity: 0.9 , interactive: false } ) ) );
     this.trip.route.runs.forEach( ( run ) => this.routeLayer.addLayer( L.polyline( run.coords , { color: run.main ? main : back , weight: 7 , opacity: 0.95 , interactive: false } ) ) );
@@ -313,7 +407,7 @@ const Navigate = {
         } ),
       } ) );
     } );
-    if ( this.line.length > 1 ) this.map.fitBounds( L.latLngBounds( this.line ) , { padding: [ 30 , 30 ] , maxZoom: 16 } );
+    if ( fit !== false && this.line.length > 1 ) this.map.fitBounds( L.latLngBounds( this.line ) , { padding: [ 30 , 30 ] , maxZoom: 16 } );
     this.drawDrive();
     this.renderSteps();
   },
@@ -335,8 +429,14 @@ const Navigate = {
   },
 
   render() {
-    Dom.show( Dom.get( "nav-live" ) , this.active );
-    if ( !this.active ) return;
+    const panel = Dom.get( "nav-live" );
+    Dom.show( panel , this.active || this.previewing );
+    panel.classList.toggle( "nav-idle" , !this.active );
+    if ( !this.active ) {
+      this.renderOffline();
+      this.renderRecenter();
+      return;
+    }
     Dom.text( Dom.get( "nav-title" ) , this.trip.title || I18n.get( "navigate.heading" ) );
     this.renderNext();
     this.renderRecenter();
@@ -572,6 +672,14 @@ const Navigate = {
       gl.touchZoomRotate.disableRotation();
       gl.on( "style.load" , () => this.driveLayers() );
       gl.on( "dragstart" , () => { this.following = false; this.renderRecenter(); } );
+      // Live: a tap on another route picks it; anywhere else is a tap on the map.
+      gl.on( "click" , ( event ) => {
+        const hit = this.pickHandler && gl.getLayer( "nav-others" )
+          ? gl.queryRenderedFeatures( [ [ event.point.x - 12 , event.point.y - 12 ] , [ event.point.x + 12 , event.point.y + 12 ] ] , { layers: [ "nav-others" ] } )
+          : [];
+        if ( hit.length && hit[ 0 ].properties.pick !== undefined ) this.pickHandler( Number( hit[ 0 ].properties.pick ) );
+        else if ( this.tapHandler ) this.tapHandler( event.lngLat.lat , event.lngLat.lng );
+      } );
       gl.on( "error" , ( event ) => { if ( event && event.tile ) Basemap.tileFailed(); } );
       this.gl = gl;
       const car = document.createElement( "div" );
@@ -637,7 +745,7 @@ const Navigate = {
     const route = gl.getSource( "nav-route" );
     if ( others && route ) {
       others.setData( { type: "FeatureCollection" , features: ( this.trip.others || [] ).flatMap( ( other ) => other.runs.map( ( run ) => (
-        { type: "Feature" , properties: {} , geometry: { type: "LineString" , coordinates: lonLat( run.coords ) } } ) ) ) } );
+        { type: "Feature" , properties: other.pick !== undefined ? { pick: other.pick } : {} , geometry: { type: "LineString" , coordinates: lonLat( run.coords ) } } ) ) ) } );
       route.setData( { type: "FeatureCollection" , features: this.trip.route.runs.map( ( run ) => (
         { type: "Feature" , properties: { main: Boolean( run.main ) } , geometry: { type: "LineString" , coordinates: lonLat( run.coords ) } } ) ) } );
     }
@@ -712,6 +820,11 @@ const Navigate = {
     this.me.update( this.dotFix( Gps.last ) );
   },
 
+  // The screen the guidance is on: Navigate's own, or Live's.
+  panelEl() {
+    return Dom.get( "nav-live" ).closest( ".view" ) || Dom.get( "navigate-panel" );
+  },
+
   fullscreenElement() {
     return document.fullscreenElement || document.webkitFullscreenElement || null;
   },
@@ -722,11 +835,11 @@ const Navigate = {
 
   // Either the browser's fullscreen or the in-page stand-in (.nav-full).
   fullscreenOn() {
-    return Boolean( this.fullscreenElement() ) || Dom.get( "navigate-panel" ).classList.contains( "nav-full" );
+    return Boolean( this.fullscreenElement() ) || this.panelEl().classList.contains( "nav-full" );
   },
 
   toggleFullscreen() {
-    const panel = Dom.get( "navigate-panel" );
+    const panel = this.panelEl();
     if ( panel.classList.contains( "nav-full" ) ) {
       this.setPageFull( false );
       return;
@@ -746,7 +859,7 @@ const Navigate = {
   },
 
   setPageFull( on ) {
-    Dom.get( "navigate-panel" ).classList.toggle( "nav-full" , on );
+    this.panelEl().classList.toggle( "nav-full" , on );
     document.documentElement.classList.toggle( "nav-full-page" , on );
     this.renderFullscreen();
     window.setTimeout( () => this.resizeMaps() , 50 );
@@ -882,6 +995,7 @@ const Navigate = {
       this.say( I18n.get( "navigate.arrived" ) );
       Gps.stop( "navigate" );
       this.release();
+      if ( this.isLive() ) LiveNav.arrived();
     } else {
       this.prompt();
     }
@@ -899,6 +1013,12 @@ const Navigate = {
     const length = previous ? step.along - previous.along : toTurn;
     const said = this.spoken[ this.next ] || ( this.spoken[ this.next ] = {} );
     const what = this.instruction( step );
+    if ( this.hush ) {
+      // Marked as said, so the next fix speaks only what is still to come.
+      if ( toTurn <= this.SAY_NOW_M ) said.now = true;
+      ( step.type === "off_ramp" ? this.SAY_AT_EXIT : this.SAY_AT ).forEach( ( at ) => { if ( toTurn <= at ) said[ at ] = true; } );
+      return;
+    }
     if ( toTurn <= this.SAY_NOW_M ) {
       if ( !said.now ) { said.now = true; this.say( what ); }
       return;
@@ -914,6 +1034,11 @@ const Navigate = {
   },
 
   offRoute( fix ) {
+    // Live: maybe the car took another of the routes on offer (LiveNav).
+    if ( this.isLive() ) {
+      LiveNav.offRoute( fix , false );
+      return;
+    }
     if ( this.host ) {
       Dom.text( Dom.get( "nav-off-text" ) , I18n.get( "viewer.off_route" ) );
       Dom.show( Dom.get( "nav-off-route" ) , true );
