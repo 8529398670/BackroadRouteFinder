@@ -393,6 +393,7 @@
             <!-- What to do with the route on screen (planner.js): shown once there is one. -->
             <div id="plan-actions" class="d-flex gap-1 gap-sm-2" hidden>
               <button id="plan-navigate" type="button" class="btn btn-success" data-i18n-attr="title:plan.navigate"><i class="bi bi-sign-turn-right" aria-hidden="true"></i> <span class="d-none d-sm-inline" data-i18n="plan.navigate"></span></button>
+              <button id="plan-offline" type="button" class="btn btn-outline-secondary" data-i18n-attr="title:offline.download"><i class="bi bi-cloud-download" aria-hidden="true"></i> <span class="d-none d-lg-inline" data-i18n="offline.download_short"></span></button>
               <button id="plan-save" type="button" class="btn btn-primary" data-write data-i18n-attr="title:plan.save"><i class="bi bi-bookmark-plus" aria-hidden="true"></i> <span class="d-none d-sm-inline" data-i18n="plan.save"></span></button>
               <button id="plan-share" type="button" class="btn btn-outline-secondary" data-write data-i18n-attr="title:routes.share" hidden><i class="bi bi-share" aria-hidden="true"></i> <span class="d-none d-sm-inline" data-i18n="routes.share"></span></button>
               <div class="dropdown">
@@ -407,6 +408,8 @@
                   <li><button type="button" class="dropdown-item" data-export="csv"><span data-i18n="plan.export_csv"></span><small class="d-block text-body-secondary" data-i18n="plan.export_csv_hint"></small></button></li>
                   <li><hr class="dropdown-divider" /></li>
                   <li><button type="button" class="dropdown-item" data-export="google"><i class="bi bi-box-arrow-up-right me-1" aria-hidden="true"></i><span data-i18n="plan.export_google"></span><small class="d-block text-body-secondary" data-i18n="plan.export_google_hint"></small></button></li>
+                  <li><button type="button" class="dropdown-item" data-export="apple"><i class="bi bi-apple me-1" aria-hidden="true"></i><span data-i18n="plan.export_apple"></span><small class="d-block text-body-secondary" data-i18n="plan.export_apple_hint"></small></button></li>
+                  <li><button type="button" class="dropdown-item" data-export="share" id="plan-export-share"><i class="bi bi-box-arrow-up me-1" aria-hidden="true"></i><span data-i18n="plan.export_share"></span><small class="d-block text-body-secondary" data-i18n="plan.export_share_hint"></small></button></li>
                 </ul>
               </div>
             </div>
@@ -482,7 +485,10 @@
             </div>
             <section class="card mb-2 nav-next" aria-live="polite">
               <div class="card-body d-flex align-items-center gap-3 py-2">
-                <i id="nav-next-icon" class="bi bi-arrow-up nav-turn-icon" aria-hidden="true"></i>
+                <div class="d-flex flex-column align-items-center">
+                  <i id="nav-next-icon" class="bi bi-arrow-up nav-turn-icon" aria-hidden="true"></i>
+                  <span id="nav-next-exit" class="badge text-bg-success nav-exit-badge" hidden></span>
+                </div>
                 <div class="flex-grow-1 min-w-0">
                   <div id="nav-next-distance" class="nav-next-distance"></div>
                   <div id="nav-next-text" class="nav-next-text"></div>
@@ -508,6 +514,8 @@
                 <button type="button" class="btn btn-outline-secondary" data-bs-toggle="offcanvas" data-bs-target="#nav-steps-panel" aria-controls="nav-steps-panel"><i class="bi bi-list-ol" aria-hidden="true"></i> <span data-i18n="navigate.steps"></span></button>
                 <button id="nav-orient" type="button" class="btn btn-outline-secondary" aria-pressed="false"><i class="bi bi-compass" aria-hidden="true"></i></button>
                 <button id="nav-mute" type="button" class="btn btn-outline-secondary" aria-pressed="false"><i class="bi bi-volume-up-fill" aria-hidden="true"></i></button>
+                <button id="nav-fullscreen" type="button" class="btn btn-outline-secondary" hidden><i class="bi bi-fullscreen" aria-hidden="true"></i></button>
+                <button id="nav-offline" type="button" class="btn btn-outline-secondary" data-i18n-attr="title:offline.download,aria-label:offline.download"><i class="bi bi-cloud-download" aria-hidden="true"></i></button>
                 <button id="nav-stop" type="button" class="btn btn-danger"><i class="bi bi-stop-circle" aria-hidden="true"></i> <span data-i18n="navigate.stop"></span></button>
               </div>
             </div>
@@ -517,7 +525,34 @@
         <!-- Routes saved from the planner (saved_routes.js). -->
         <section class="view" data-view="routes" data-path="/routes" id="routes-panel">
           <h2 class="view-title" data-i18n="routes.heading"></h2>
-          <section class="card">
+          <div id="offline-banner" class="alert alert-warning" role="status" data-i18n="offline.offline_banner" hidden></div>
+          <!-- Routes downloaded to drive with no signal (offline.js, sw.js). -->
+          <section class="card mb-3" id="offline-card" hidden>
+            <div class="card-body">
+              <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                <h3 class="card-title me-auto mb-0" data-i18n="offline.heading"></h3>
+                <button type="button" id="offline-delete-all" class="btn btn-sm btn-outline-danger" hidden><i class="bi bi-trash" aria-hidden="true"></i> <span data-i18n="offline.delete_all"></span></button>
+              </div>
+              <p id="offline-empty" class="text-body-secondary small mb-2" data-i18n="offline.empty"></p>
+              <div class="table-responsive">
+                <table id="offline-table" class="table align-middle mb-1">
+                  <thead>
+                    <tr>
+                      <th scope="col" data-i18n="offline.col_title"></th>
+                      <th scope="col" data-i18n="offline.col_detail"></th>
+                      <th scope="col" data-i18n="offline.col_size"></th>
+                      <th scope="col" data-i18n="offline.col_saved"></th>
+                      <th scope="col" data-i18n="offline.col_status"></th>
+                      <th scope="col" class="text-end"><span class="visually-hidden" data-i18n="routes.col_actions"></span></th>
+                    </tr>
+                  </thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+              <p id="offline-footer" class="small text-body-secondary mb-0"></p>
+            </div>
+          </section>
+          <section class="card" id="routes-card">
             <div class="card-body">
               <div class="d-flex flex-wrap gap-2 mb-3">
                 <button type="button" id="routes-export" class="btn btn-sm btn-outline-primary"><i class="bi bi-file-earmark-zip" aria-hidden="true"></i> <span data-i18n="routes.export"></span></button>
@@ -1509,6 +1544,58 @@
     </div>
   </div>
 
+  <!-- Download a route for offline use (offline.js). -->
+  <div id="offline-modal" class="modal fade" tabindex="-1" aria-labelledby="offline-title" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h2 id="offline-title" class="modal-title fs-5" data-i18n="offline.dialog_title"></h2>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" data-i18n-attr="aria-label:nav.close"></button>
+        </div>
+        <div class="modal-body">
+          <p id="offline-route-name" class="fw-semibold mb-2"></p>
+          <p class="small text-body-secondary" data-i18n="offline.intro"></p>
+          <div class="row g-2 mb-2">
+            <div class="col-6">
+              <label for="offline-width" class="form-label" data-i18n="offline.width_label"></label>
+              <input id="offline-width" type="number" class="form-control" min="0.2" max="5" step="0.1" value="1" />
+              <div class="form-text" data-i18n="offline.width_help"></div>
+            </div>
+            <div class="col-6">
+              <label for="offline-zoom" class="form-label" data-i18n="offline.zoom_label"></label>
+              <select id="offline-zoom" class="form-select">
+                <option value="16" data-i18n="offline.zoom_16"></option>
+                <option value="15" data-i18n="offline.zoom_15"></option>
+                <option value="14" data-i18n="offline.zoom_14"></option>
+                <option value="13" data-i18n="offline.zoom_13"></option>
+                <option value="12" data-i18n="offline.zoom_12"></option>
+              </select>
+              <div class="form-text" data-i18n="offline.zoom_help"></div>
+            </div>
+          </div>
+          <div class="form-check mb-2">
+            <input id="offline-overview" class="form-check-input" type="checkbox" checked />
+            <label class="form-check-label" for="offline-overview" data-i18n="offline.overview_label"></label>
+          </div>
+          <p id="offline-estimate" class="mb-1 fw-semibold"></p>
+          <p id="offline-storage" class="small text-body-secondary mb-2"></p>
+          <div id="offline-warning" class="alert alert-warning py-2 small" role="alert" hidden></div>
+          <div id="offline-progress-box" hidden>
+            <div class="progress mb-1" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-i18n-attr="aria-label:offline.progress_label">
+              <div id="offline-progress" class="progress-bar"></div>
+            </div>
+          </div>
+          <p id="offline-status" class="small mb-0" role="status" aria-live="polite"></p>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" data-i18n="offline.close"></button>
+          <button id="offline-cancel" type="button" class="btn btn-outline-danger" data-i18n="offline.cancel" hidden></button>
+          <button id="offline-start" type="button" class="btn btn-primary" data-i18n="offline.start"></button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- What ? opens: see shortcuts.js. -->
   <div id="shortcuts-modal" class="modal fade" tabindex="-1" aria-labelledby="shortcuts-title" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
@@ -1597,9 +1684,12 @@
   <script src="/vendor/leaflet-rotate.js"></script>
   <script src="/js/format.js"></script>
   <script src="/js/gps.js"></script>
+  <script src="/js/compass.js"></script>
   <script src="/js/basemap.js"></script>
   <script src="/js/map.js"></script>
   <script src="/js/export.js"></script>
+  <script src="/js/offline_tiles.js"></script>
+  <script src="/js/offline.js"></script>
   <script src="/js/planner.js"></script>
   <script src="/js/navigate.js"></script>
   <script src="/js/viewer.js"></script>

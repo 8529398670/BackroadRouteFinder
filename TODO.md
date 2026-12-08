@@ -29,11 +29,20 @@ Done: Valhalla, OSRM, OpenRouteService, GraphHopper, TomTom, HERE, Mapbox and Go
 - Speed: a route reads its corridor's roads from disk and searches them (0.3–4 s across Ohio). A* or a bidirectional search inside the corridor would cut that.
 - Snap a start/destination to the road it is on, not the nearest one, when a point sits between two parallel roads (driveway-aware).
 - Scenic or "curvy" scoring: prefer winding roads, rivers, forests (sinuosity from the geometry, landuse from OSM).
-- Turn-by-turn directions from the pieces (the "via" list is a start).
+- Turn-by-turn: done. Steps come from the drawn line and the roads it follows (`steps.py`), with roundabouts (and which exit), ramps with their exit numbers and signs, merges and forks read from the map (`maneuvers.py`). The Navigate screen speaks them, follows the GPS, reroutes and keeps going offline. Next:
+  - lane guidance (OSM `turn:lanes`);
+  - another engine's own maneuvers (OSRM `steps=true`, Valhalla) for a route it planned that was not nudged or locked;
+  - maps built before format 5 have no roundabouts or exit numbers: rebuild them on the Map data screen.
 - Avoid a road or area the user draws on the map.
 - Live traffic and closures (needs a data source).
 
 ## App
 - Scheduled job (`registry.register`) to re-download the extract and rebuild the graph monthly, loading the new graph without a restart.
-- Self-hosted map tiles (a vector-tile server or a pre-rendered set), so the page needs nothing from tile.openstreetmap.org.
-- Send to phone: a share link, or a hand-off to a nav app that follows a GPX track.
+- Send to phone: done (public link, GPX and other files, Google and Apple Maps links, the phone's share sheet). Next: a deep link into OsmAnd or Organic Maps that opens the GPX track for navigation.
+
+## Next phase: self-hosted map tiles
+Offline downloads (offline.js, sw.js) fetch OpenFreeMap's vector tiles today: the only public map whose terms allow fetching ahead (OpenStreetMap's tile servers forbid it). The next phase serves the map from the EliteDesk instead:
+- A PMTiles extract (OpenMapTiles schema, e.g. a Protomaps or OpenFreeMap planet cut to the built map areas), rebuilt with the road graph, served by this app with HTTP byte ranges.
+- A local copy of the liberty style, its sprites and its glyphs under `/tiles/`, so nothing on the page comes from another site; the CSP can then drop tile.openstreetmap.org and tiles.openfreemap.org.
+- `basemap.js` pointed at it for both map choices (the raster "local" one drawn from the same vector tiles).
+- Offline downloads read from it, with no third party's limits, and can go past zoom 14.

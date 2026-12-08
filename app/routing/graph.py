@@ -82,6 +82,10 @@ class Graph:
     cell_keys: np.ndarray
     cell_ptr: np.ndarray
     cell_segs: np.ndarray
+    # format 5: osm_parse.JUNCTION_* and the ramp's sign (names index) per
+    # segment; None on a format-4 map, which has neither
+    seg_junction: np.ndarray | None = None
+    seg_sign: np.ndarray | None = None
 
     @property
     def node_count(self) -> int:
@@ -99,6 +103,16 @@ class Graph:
         return np.column_stack((np.asarray(lon, dtype=np.float64) * cos0 * METRES_PER_DEGREE,
                                 np.asarray(lat, dtype=np.float64) * METRES_PER_DEGREE))
 
+    def junction_of(self, seg: int) -> int:
+        return 0 if self.seg_junction is None else int(self.seg_junction[int(seg)])
+
+    def sign_of(self, seg: int) -> tuple[str, str, str]:
+        """(exit number, route numbers, places) on a ramp's sign, "" where unknown."""
+        if self.seg_sign is None:
+            return "", "", ""
+        from app.routing.osm_parse import split_sign  # noqa: PLC0415  (osm_parse imports nothing heavy)
+        return split_sign(self.names[int(self.seg_sign[int(seg)])])
+
     def segment_of_point(self, position: int) -> int:
         """Which segment a geometry index belongs to."""
         return int(np.searchsorted(self.seg_g0, position, side="right") - 1)
@@ -111,7 +125,7 @@ def load(path: Path) -> Graph:
         raise ValueError(f"{path.name} is an old single-file map: convert it with `manage convert-graph` "
                          "or rebuild it on the Map data screen")
     meta = json.loads((path / "meta.json").read_text())
-    if meta.get("version") != build_stream.FORMAT_VERSION:
+    if meta.get("version") not in build_stream.READABLE_VERSIONS:
         raise ValueError(f"map is format {meta.get('version')}, this server reads {build_stream.FORMAT_VERSION}: "
                          "rebuild it on the Map data screen")
     if meta.get("classes") != list(classes.CLASSES):
@@ -131,6 +145,8 @@ def load(path: Path) -> Graph:
         node_edge_ptr=a("node_edge_ptr"), seg_fwd=a("seg_fwd"), seg_rev=a("seg_rev"),
         turns=turns.Turns(ptr=a("turn_ptr"), to=a("turn_to"), seconds=a("turn_seconds")),
         cell_keys=a("cell_keys"), cell_ptr=a("cell_ptr"), cell_segs=a("cell_segs"),
+        seg_junction=a("seg_junction") if "seg_junction" in arrays else None,
+        seg_sign=a("seg_sign") if "seg_sign" in arrays else None,
     )
 
 

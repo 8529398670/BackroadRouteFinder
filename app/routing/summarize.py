@@ -3,10 +3,11 @@ roads (any road the request's rules avoid: costs.avoided_segments), the line spl
 roads it follows."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
+from app.routing import maneuvers
 from app.routing.costs import Rating
 from app.routing.graph import Graph
 from app.routing.search import Piece
@@ -44,6 +45,8 @@ class Summary:
     delay_seconds: float = 0.0
     runs: list[Run] = field(default_factory=list)
     via: list[Via] = field(default_factory=list)
+    # Roundabouts, ramps, merges and forks along it (maneuvers.Mark).
+    marks: list = field(default_factory=list)
 
 
 def _piece_coords(lat: np.ndarray, lon: np.ndarray, along: np.ndarray, start: float, end: float) -> list[list[float]]:
@@ -131,6 +134,7 @@ def summarize(graph: Graph, pieces: list[Piece], rating: Rating, delay_seconds: 
             via.append(Via(name=name, main=main, meters=metres, seconds=seconds))
 
     out.via = _fold(via)
+    out.marks = maneuvers.marks(graph, maneuvers.legs_from_pieces(graph, pieces))
     return out
 
 
@@ -159,6 +163,7 @@ def scaled(summary: Summary, factor: float) -> Summary:
         main_meters=summary.main_meters, unpaved_meters=summary.unpaved_meters, extra_seconds=summary.extra_seconds * factor,
         delay_seconds=summary.delay_seconds * factor, runs=summary.runs,
         via=[Via(name=v.name, main=v.main, meters=v.meters, seconds=v.seconds * factor) for v in summary.via],
+        marks=summary.marks,
     )
 
 
@@ -169,6 +174,7 @@ def join(*parts: Summary) -> Summary:
     out = Summary()
     via: list[Via] = []
     for part in parts:
+        out.marks.extend(replace(mark, at_m=mark.at_m + out.meters) for mark in part.marks)
         out.seconds += part.seconds
         out.meters += part.meters
         out.main_seconds += part.main_seconds

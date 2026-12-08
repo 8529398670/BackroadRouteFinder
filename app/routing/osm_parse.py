@@ -36,6 +36,38 @@ class Ways:
     signals: np.ndarray     # int64 ids of highway=traffic_signals nodes
     stops: np.ndarray       # int64 ids of highway=stop nodes
     way_ids: np.ndarray     # int64 OSM way id per way, so extracts can be merged
+    junction: np.ndarray | None = None  # uint8 per way: JUNCTION_* (None: all 0)
+    sign: np.ndarray | None = None      # int32 per way, index into names: sign_label() (None: all 0)
+
+
+JUNCTION_NONE, JUNCTION_ROUNDABOUT, JUNCTION_CIRCULAR = 0, 1, 2
+SIGNED_CLASSES = frozenset(("motorway", "motorway_link", "trunk", "trunk_link", "primary_link", "secondary_link",
+                            "tertiary_link"))
+
+
+def _junction(tags) -> int:
+    value = tags.get("junction", "")
+    if value == "roundabout":
+        return JUNCTION_ROUNDABOUT
+    if value == "circular":
+        return JUNCTION_CIRCULAR
+    return JUNCTION_NONE
+
+
+def _clean(value: str) -> str:
+    return " ".join(value.replace(";", ", ").split())
+
+
+def sign_label(exit_ref: str, dest_ref: str, dest: str) -> str:
+    """What a ramp's sign says, as one string in the names table:
+    exit number, route numbers and places, tab-separated; "" for none."""
+    parts = (_clean(exit_ref), _clean(dest_ref), _clean(dest))
+    return "\t".join(parts) if any(parts) else ""
+
+
+def split_sign(label: str) -> tuple[str, str, str]:
+    parts = (label.split("\t") + ["", "", ""])[:3]
+    return parts[0], parts[1], parts[2]
 
 
 def _oneway(tags, highway: str) -> int:
@@ -106,6 +138,10 @@ def read_into(pbf: Path, writer, index_path: Path, progress=print) -> None:
                 elif control == "stop":
                     writer.control(item.id, "stop")
                     stops += 1
+                elif control == "motorway_junction":
+                    ref = _clean(item.tags.get("ref", ""))
+                    if ref:
+                        writer.exit_node(item.id, ref)
                 continue
             seen += 1
             if seen % 500_000 == 0:
@@ -130,6 +166,12 @@ def read_into(pbf: Path, writer, index_path: Path, progress=print) -> None:
             name = tags.get("name", "")
             ref = tags.get("ref", "").replace(";", ", ")
             label = " ".join((f"{name} ({ref})" if name and ref else name or ref).split())
+            sign = 0
+            if highway in SIGNED_CLASSES:
+                exit_ref = writer.exits.get(way_refs[0], "") or tags.get("junction:ref", "")
+                label_sign = sign_label(exit_ref, tags.get("destination:ref", ""), tags.get("destination", ""))
+                if label_sign:
+                    sign = writer.name_id(label_sign)
             writer.add(way_refs, way_lat, way_lon,
                        road_class=classes.CLASS_INDEX[highway],
                        kmh=classes.speed_kmh(highway, tags.get("maxspeed")),
@@ -138,7 +180,9 @@ def read_into(pbf: Path, writer, index_path: Path, progress=print) -> None:
                        category=classes.CATEGORY_INDEX[classes.category_of(highway, tags.get("ref", ""))],
                        restricted=access == "restricted",
                        name=writer.name_id(label),
-                       way_id=item.id)
+                       way_id=item.id,
+                       junction=_junction(tags),
+                       sign=sign)
             kept += 1
             refs_total += len(way_refs)
     finally:

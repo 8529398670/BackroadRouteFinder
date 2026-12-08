@@ -12,7 +12,9 @@
 // a row is off route: the rest of the trip, from where it is to the stops
 // still ahead, is planned again (POST /api/route) and driven instead, at most
 // once every REROUTE_MS. Turns are spoken (speechSynthesis) unless muted, and
-// the screen is kept awake (Wake Lock) while driving.
+// the screen is kept awake (Wake Lock) while driving. Stopped or crawling,
+// the phone's compass (compass.js) says which way is ahead; the screen can go
+// fullscreen where the browser allows it.
 const Navigate = {
   STORAGE: "navigate-trip",
   MUTE: "navigate-muted",
@@ -30,9 +32,15 @@ const Navigate = {
   OFF_SLACK_M: 50,
   OFF_FIXES: 3,
   REROUTE_MS: 20000,
+  // Heading-up turns the map with the compass at most this often, and only
+  // for a change of at least COMPASS_TURN_DEG.
+  COMPASS_MS: 200,
+  COMPASS_TURN_DEG: 3,
   ARRIVE_M: 30,
   // Spoken before a turn at these distances (when the step is longer), and at it.
   SAY_AT: [ 805 , 160 ],
+  // A highway exit comes up fast: also said this far ahead.
+  SAY_AT_EXIT: [ 2000 , 805 , 300 ],
   SAY_NOW_M: 30,
   WAYPOINTS_MAX: 10,
 
@@ -68,8 +76,31 @@ const Navigate = {
     auto.checked = window.localStorage.getItem( this.AUTO ) !== "off";
     auto.addEventListener( "change" , () => window.localStorage.setItem( this.AUTO , auto.checked ? "on" : "off" ) );
     this.renderMute();
-    Dom.get( "nav-orient" ).addEventListener( "click" , () => this.setOrientation( this.orientation() === "heading" ? "north" : "heading" ) );
+    Dom.get( "nav-orient" ).addEventListener( "click" , () => {
+      const mode = this.orientation() === "heading" ? "north" : "heading";
+      if ( mode === "heading" ) this.askCompass();
+      this.setOrientation( mode );
+    } );
     this.renderOrientation();
+    window.addEventListener( "compass" , () => this.onCompass() );
+    Dom.get( "nav-offline" ).addEventListener( "click" , () => { if ( this.trip ) Offline.open( this.trip , { savedId: this.trip.saved_id || null } ); } );
+    // Signal back after a reroute that could not happen: try it now.
+    window.addEventListener( "online" , () => {
+      this.renderOffline();
+      if ( this.active && this.pendingReroute ) {
+        this.pendingReroute = false;
+        this.reroute( true );
+      }
+    } );
+    window.addEventListener( "offline" , () => this.renderOffline() );
+    const full = Dom.get( "nav-fullscreen" );
+    Dom.show( full , this.canFullscreen() );
+    full.addEventListener( "click" , () => this.toggleFullscreen() );
+    [ "fullscreenchange" , "webkitfullscreenchange" ].forEach( ( name ) => document.addEventListener( name , () => {
+      this.renderFullscreen();
+      if ( this.map ) window.setTimeout( () => this.map.invalidateSize() , 50 );
+    } ) );
+    this.renderFullscreen();
     window.addEventListener( "gps" , ( event ) => { if ( this.active ) this.onFix( event.detail ); } );
     window.addEventListener( "gps-error" , ( event ) => { if ( this.active ) this.showGps( event.detail.message , true ); } );
     window.addEventListener( "nav" , ( event ) => {
@@ -90,6 +121,8 @@ const Navigate = {
 
   // From the planner: drive this (Planner.navigation's shape).
   start( trip ) {
+    // From the Navigate button's tap: iOS only asks for the compass then.
+    this.askCompass();
     this.load( trip );
     this.save();
     if ( this.host ) {
@@ -139,6 +172,10 @@ const Navigate = {
     this.trip = null;
     window.sessionStorage.removeItem( this.STORAGE );
     Gps.stop( "navigate" );
+    Compass.stop();
+    Basemap.watchOffline( false );
+    this.pendingReroute = false;
+    if ( this.fullscreenElement() ) this.toggleFullscreen();
     if ( window.speechSynthesis ) window.speechSynthesis.cancel();
     this.release();
     this.render();
@@ -194,6 +231,7 @@ const Navigate = {
       return;
     }
     this.ensureMap();
+    Basemap.watchOffline( true );
     window.setTimeout( () => {
       this.map.invalidateSize();
       if ( !this.drawn ) this.drawTrip();
@@ -270,12 +308,16 @@ const Navigate = {
     Dom.text( Dom.get( "nav-title" ) , this.trip.title || I18n.get( "navigate.heading" ) );
     this.renderNext();
     this.renderRecenter();
+    this.renderOffline();
   },
 
   renderNext() {
     const step = this.steps[ Math.min( this.next , this.steps.length - 1 ) ];
     const toTurn = Math.max( 0 , step.along - this.along );
     Dom.get( "nav-next-icon" ).className = "bi " + this.icon( step ) + " nav-turn-icon";
+    const badge = this.arrived ? "" : this.badge( step );
+    Dom.text( Dom.get( "nav-next-exit" ) , badge );
+    Dom.show( Dom.get( "nav-next-exit" ) , badge !== "" );
     Dom.text( Dom.get( "nav-next-distance" ) , this.arrived ? "" : Format.distance( toTurn ) );
     Dom.text( Dom.get( "nav-next-text" ) , this.arrived ? I18n.get( "navigate.arrived" ) : this.instruction( step ) );
     const then = this.steps[ this.next + 1 ];
@@ -303,6 +345,13 @@ const Navigate = {
       ].filter( Boolean ),
     } ) );
     Dom.swap( Dom.get( "nav-steps" ) , ...items );
+  },
+
+  // Download for offline: not for a route that already is, not on the
+  // public view (no account to keep it for), and not with no signal.
+  renderOffline() {
+    const button = Dom.get( "nav-offline" );
+    Dom.show( button , this.active && !this.host && !( this.trip && this.trip.offline_id ) && navigator.onLine && Offline.supported() );
   },
 
   renderRecenter() {
@@ -339,7 +388,7 @@ const Navigate = {
     if ( mode === "north" ) this.map.setBearing( 0 );
     if ( Gps.last ) {
       this.follow( Gps.last );
-      this.me.update( Gps.last );
+      this.me.update( this.dotFix( Gps.last ) );
     }
   },
 
@@ -353,10 +402,17 @@ const Navigate = {
     button.title = label;
   },
 
+  moving( fix ) {
+    return Boolean( fix ) && typeof fix.heading === "number" && typeof fix.speed === "number" && fix.speed > this.HEADING_MIN_SPEED;
+  },
+
   // The way the car is going, in degrees from north: the GPS's own heading
-  // when moving, else the line's direction where the car is on it, else the last.
+  // when moving, else the compass, else the line's direction where the car
+  // is on it, else the last.
   headingOf( fix ) {
-    if ( typeof fix.heading === "number" && typeof fix.speed === "number" && fix.speed > this.HEADING_MIN_SPEED ) return fix.heading;
+    if ( this.moving( fix ) ) return fix.heading;
+    const compass = Compass.fresh();
+    if ( compass !== null ) return compass;
     if ( this.line.length > 1 ) {
       const i = Math.min( Geo.indexAt( this.cum , this.along ) , this.line.length - 2 );
       const a = this.line[ i ];
@@ -393,6 +449,66 @@ const Navigate = {
     this.map.setView( [ lat , lon ] , zoom , { animate: Boolean( animate ) } );
   },
 
+  // The fix for the blue dot: stopped, the compass turns its arrow.
+  dotFix( fix ) {
+    if ( this.moving( fix ) ) return fix;
+    const compass = Compass.fresh();
+    return compass === null ? fix : Object.assign( {} , fix , { heading: compass , speed: this.HEADING_MIN_SPEED } );
+  },
+
+  // --- compass and fullscreen ---------------------------------------------------------
+
+  askCompass() {
+    Compass.request().then( ( ok ) => {
+      if ( !ok && Compass.denied && !this.compassWarned ) {
+        this.compassWarned = true;
+        Dom.toast( I18n.get( "navigate.compass_denied" ) , "error" );
+      }
+    } );
+  },
+
+  onCompass() {
+    if ( !this.active || !this.map || !Gps.last || this.moving( Gps.last ) ) return;
+    const now = Date.now();
+    if ( now - ( this.compassAt || 0 ) < this.COMPASS_MS ) return;
+    const heading = Compass.fresh();
+    if ( heading === null ) return;
+    if ( this.orientation() === "heading" && this.following ) {
+      if ( Math.abs( ( heading - this.bearing + 540 ) % 360 - 180 ) < this.COMPASS_TURN_DEG ) return;
+      this.follow( Gps.last );
+    }
+    this.compassAt = now;
+    this.me.update( this.dotFix( Gps.last ) );
+  },
+
+  fullscreenElement() {
+    return document.fullscreenElement || document.webkitFullscreenElement || null;
+  },
+
+  canFullscreen() {
+    return Boolean( document.fullscreenEnabled || document.webkitFullscreenEnabled );
+  },
+
+  toggleFullscreen() {
+    const panel = Dom.get( "navigate-panel" );
+    if ( this.fullscreenElement() ) {
+      const leave = document.exitFullscreen || document.webkitExitFullscreen;
+      if ( leave ) Promise.resolve( leave.call( document ) ).catch( () => {} );
+      return;
+    }
+    const enter = panel.requestFullscreen || panel.webkitRequestFullscreen;
+    if ( enter ) Promise.resolve( enter.call( panel ) ).catch( () => {} );
+  },
+
+  renderFullscreen() {
+    const on = Boolean( this.fullscreenElement() );
+    const button = Dom.get( "nav-fullscreen" );
+    button.querySelector( "i" ).className = "bi " + ( on ? "bi-fullscreen-exit" : "bi-fullscreen" );
+    const label = I18n.get( on ? "navigate.exit_fullscreen" : "navigate.fullscreen" );
+    button.setAttribute( "aria-label" , label );
+    button.title = label;
+  },
+
   showGps( message , bad ) {
     const box = Dom.get( "nav-gps-status" );
     box.className = "alert py-2 mb-2 small " + ( bad ? "alert-danger" : "alert-info" );
@@ -408,10 +524,17 @@ const Navigate = {
 
   // --- words and icons ---------------------------------------------------------------
 
+  // Roundabouts, ramps, merges and forks (from the map) first; anything
+  // else, or a step type this build does not know, by its modifier.
   icon( step ) {
     if ( step.type === "depart" ) return "bi-geo-alt-fill";
     if ( step.type === "waypoint" ) return "bi-geo-alt-fill";
     if ( step.type === "arrive" ) return "bi-flag-fill";
+    const left = ( step.modifier || "" ).endsWith( "left" );
+    if ( step.type === "roundabout" ) return "bi-arrow-counterclockwise";
+    if ( step.type === "off_ramp" || step.type === "on_ramp" ) return left ? "bi-sign-turn-slight-left" : "bi-sign-turn-slight-right";
+    if ( step.type === "merge" ) return left ? "bi-sign-merge-left" : "bi-sign-merge-right";
+    if ( step.type === "fork" ) return left ? "bi-arrow-up-left" : "bi-arrow-up-right";
     return {
       straight: "bi-arrow-up",
       slight_left: "bi-arrow-up-left",
@@ -424,8 +547,32 @@ const Navigate = {
     }[ step.modifier ] || "bi-arrow-up";
   },
 
+  // The little sign by the next turn: the exit number, or which exit off a roundabout.
+  badge( step ) {
+    if ( step.type === "roundabout" && step.exit ) return Format.fill( "navigate.exit_badge" , { ref: String( step.exit ) } );
+    if ( step.ref && ( step.type === "off_ramp" || step.type === "fork" ) ) return Format.fill( "navigate.exit_badge" , { ref: step.ref } );
+    return "";
+  },
+
+  ordinal( n ) {
+    return n >= 1 && n <= 8 ? I18n.get( "navigate.nth_" + n ) : Format.fill( "navigate.nth_other" , { n: n } );
+  },
+
   instruction( step ) {
     const onto = step.road ? Format.fill( "navigate.onto" , { road: step.road } ) : "";
+    const toward = step.toward ? Format.fill( "navigate.toward" , { toward: step.toward } ) : "";
+    const side = ( step.modifier || "" ).endsWith( "left" ) ? "left" : "right";
+    if ( step.type === "roundabout" ) {
+      if ( !step.exit ) return Format.fill( "navigate.roundabout_plain" , { onto: onto } ).trim();
+      return Format.fill( "navigate.roundabout" , { nth: this.ordinal( step.exit ) , onto: onto } ).trim();
+    }
+    if ( step.type === "off_ramp" ) {
+      if ( step.ref ) return Format.fill( "navigate.off_ramp" , { ref: step.ref , toward: toward || onto } ).trim();
+      return Format.fill( "navigate.off_ramp_side" , { side: I18n.get( "navigate.side_" + side ) , toward: toward || onto } ).trim();
+    }
+    if ( step.type === "on_ramp" ) return Format.fill( "navigate.on_ramp" , { onto: onto , toward: toward } ).trim();
+    if ( step.type === "merge" ) return Format.fill( "navigate.merge_" + side , { onto: onto } ).trim();
+    if ( step.type === "fork" ) return Format.fill( "navigate.fork_" + side , { onto: onto , toward: toward } ).trim();
     if ( step.type === "depart" ) return step.road ? Format.fill( "navigate.depart_on" , { road: step.road } ) : I18n.get( "navigate.depart" );
     if ( step.type === "arrive" ) return I18n.get( "navigate.arrive" );
     if ( step.type === "waypoint" ) {
@@ -449,7 +596,7 @@ const Navigate = {
     this.showGps( fix.accuracy > 100 ? Format.fill( "navigate.weak" , { m: Math.round( fix.accuracy ) } ) : "" , false );
     if ( !this.map ) return;
     this.follow( fix , true );
-    this.me.update( fix );
+    this.me.update( this.dotFix( fix ) );
     if ( this.arrived ) return;
 
     // Ahead first (a little back, for a fix that wobbles), then the whole rest
@@ -504,9 +651,10 @@ const Navigate = {
       if ( !said.now ) { said.now = true; this.say( what ); }
       return;
     }
-    for ( const at of this.SAY_AT ) {
+    const sayAt = step.type === "off_ramp" ? this.SAY_AT_EXIT : this.SAY_AT;
+    for ( const at of sayAt ) {
       if ( toTurn <= at && length > at + 100 && !said[ at ] ) {
-        this.SAY_AT.forEach( ( each ) => { if ( each >= at ) said[ each ] = true; } );
+        sayAt.forEach( ( each ) => { if ( each >= at ) said[ each ] = true; } );
         this.say( Format.fill( "navigate.in" , { distance: Format.distance( toTurn ) , what: what } ) );
         return;
       }
@@ -520,6 +668,13 @@ const Navigate = {
       return;
     }
     const auto = Dom.get( "nav-auto" ).checked;
+    if ( !navigator.onLine ) {
+      // Nothing to plan with: say so, and reroute when the signal is back.
+      Dom.text( Dom.get( "nav-off-text" ) , I18n.get( "navigate.reroute_offline" ) );
+      Dom.show( Dom.get( "nav-off-route" ) , true );
+      if ( auto ) this.pendingReroute = true;
+      return;
+    }
     Dom.text( Dom.get( "nav-off-text" ) , I18n.get( auto ? "navigate.off_route_auto" : "navigate.off_route" ) );
     Dom.show( Dom.get( "nav-off-route" ) , true );
     if ( auto ) this.reroute( false , fix );
@@ -531,6 +686,12 @@ const Navigate = {
   async reroute( now , fix ) {
     fix = fix || Gps.last;
     if ( !fix || this.rerouting || !this.trip || this.host ) return;
+    if ( !navigator.onLine ) {
+      Dom.text( Dom.get( "nav-off-text" ) , I18n.get( "navigate.reroute_offline" ) );
+      Dom.show( Dom.get( "nav-off-route" ) , true );
+      this.pendingReroute = true;
+      return;
+    }
     if ( !now && Date.now() - this.lastReroute < this.REROUTE_MS ) return;
     this.lastReroute = Date.now();
     this.rerouting = true;
@@ -577,7 +738,12 @@ const Navigate = {
       this.say( I18n.get( "navigate.rerouted" ) );
       this.render();
     } catch ( error ) {
-      Dom.text( Dom.get( "nav-off-text" ) , Format.fill( "navigate.reroute_error" , { message: error.message } ) );
+      if ( error.offline ) {
+        this.pendingReroute = true;
+        Dom.text( Dom.get( "nav-off-text" ) , I18n.get( "navigate.reroute_offline" ) );
+      } else {
+        Dom.text( Dom.get( "nav-off-text" ) , Format.fill( "navigate.reroute_error" , { message: error.message } ) );
+      }
     } finally {
       this.rerouting = false;
     }

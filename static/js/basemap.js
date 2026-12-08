@@ -15,11 +15,66 @@
 //
 // The choice is the user's (PlannerPrefs.map_labels); planner.js calls
 // Basemap.set once it has the prefs and again when the switch is flipped.
+// With no signal, Navigate overrides it (watchOffline): the vector map is the
+// one an offline download keeps (offline.js, sw.js), and the person's own
+// choice comes back with the signal.
 // MapLibre is about 1.4 MB, so it is loaded only the first time it is needed.
 const Basemap = {
   labels: "local",
+  override: null,
   maps: [],
   loading: null,
+  // Raster tiles failing this many times within ERROR_WINDOW_MS while
+  // watching is taken as no signal (navigator.onLine stays true on a phone
+  // with bars but no data).
+  ERROR_LIMIT: 3,
+  ERROR_WINDOW_MS: 10000,
+  watching: false,
+  errors: [],
+
+  effective() {
+    return this.override || this.labels;
+  },
+
+  // "english" forces the vector map whatever the person chose; null gives
+  // their choice back.
+  setOverride( value ) {
+    if ( value === this.override ) return;
+    this.override = value;
+    this.maps.forEach( ( entry ) => this.apply( entry ) );
+  },
+
+  // Navigate, while driving: switch to the downloaded map when the signal goes.
+  watchOffline( on ) {
+    if ( !this.offlineHandlers ) {
+      this.offlineHandlers = {
+        offline: () => { if ( this.watching ) this.goOffline(); },
+        online: () => { if ( this.watching ) { this.errors = []; this.setOverride( null ); } },
+      };
+      window.addEventListener( "offline" , this.offlineHandlers.offline );
+      window.addEventListener( "online" , this.offlineHandlers.online );
+    }
+    this.watching = Boolean( on );
+    if ( !on ) {
+      this.errors = [];
+      this.setOverride( null );
+      return;
+    }
+    if ( !navigator.onLine ) this.goOffline();
+  },
+
+  goOffline() {
+    if ( this.override === "english" ) return;
+    this.setOverride( "english" );
+    if ( this.labels !== "english" ) Dom.toast( I18n.get( "navigate.offline_map" ) , "ok" );
+  },
+
+  tileFailed() {
+    if ( !this.watching || this.override ) return;
+    const now = Date.now();
+    this.errors = this.errors.filter( ( at ) => now - at < this.ERROR_WINDOW_MS ).concat( now );
+    if ( this.errors.length >= this.ERROR_LIMIT ) this.goOffline();
+  },
 
   // Put the current picture under map; it follows later Basemap.set calls.
   add( map ) {
@@ -36,7 +91,7 @@ const Basemap = {
   },
 
   async apply( entry ) {
-    const want = this.labels;
+    const want = this.effective();
     if ( entry.labels === want ) return;
     let layer;
     if ( want === "english" ) {
@@ -46,7 +101,7 @@ const Basemap = {
         App.showError( I18n.get( "plan.map_labels_failed" ) );
         return;
       }
-      if ( this.labels !== want ) return;
+      if ( this.effective() !== want ) return;
       layer = new this.VectorLayer( {
         style: "https://tiles.openfreemap.org/styles/liberty",
         attribution: I18n.get( "plan.map_attribution_english" ),
@@ -60,6 +115,7 @@ const Basemap = {
         referrerPolicy: "strict-origin-when-cross-origin",
         attribution: I18n.get( "plan.map_attribution" ),
       } );
+      layer.on( "tileerror" , () => this.tileFailed() );
     }
     if ( entry.layer ) entry.map.removeLayer( entry.layer );
     entry.layer = layer;

@@ -4531,13 +4531,16 @@ One of these:
 | Field | Type | Required | Limits | Description |
 |---|---|---|---|---|
 | `along_m` | number | yes |  | Metres from the start of the line. |
+| `exit` | integer | no |  | For roundabout: which exit to take, counting from 1; 0 otherwise. |
 | `lat` | number | yes |  |  |
 | `lon` | number | yes |  |  |
 | `meters` | number | yes |  | To the next step. |
-| `modifier` | string | yes |  | For turn and continue: straight, slight_left, left, sharp_left, slight_right, right, sharp_right or uturn; empty otherwise. |
+| `modifier` | string | yes |  | For turn, continue and the maneuvers: straight, slight_left, left, sharp_left, slight_right, right, sharp_right or uturn (a roundabout: the way out against the way in); empty otherwise. |
+| `ref` | string | no |  | The exit number on the sign (off_ramp, fork); empty when unknown. |
 | `road` | string | yes |  | The road driven after this step; empty when it has no name. |
 | `seconds` | number | yes |  | To the next step. |
-| `type` | string | yes |  | depart, turn, continue (straight on onto another road), waypoint (a stop) or arrive. |
+| `toward` | string | no |  | Route numbers and places on the sign; empty when unknown. |
+| `type` | string | yes |  | depart, turn, continue (straight on onto another road), waypoint (a stop), arrive, roundabout, off_ramp, on_ramp, merge or fork. |
 
 ### Theme
 

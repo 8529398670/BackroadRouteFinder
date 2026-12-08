@@ -51,14 +51,28 @@ Beside its own router, the planner can ask other engines (the **Sources** card):
 
 ## How it works
 
-- `app/routing/`: the router. `osm_parse.py` and `build_stream.py` turn the extract into arrays on disk (`mapdata/ohio.graph/`, see `disk.py`). `graph.py` maps them. `grid.py` is the spatial index (roads near a point, a route's corridor). `costs.py` weights each road for a request. `turns.py` prices every turn. `search.py` runs scipy's Dijkstra over the turns. `summarize.py` works out the main-road share and the roads used.
+- `app/routing/`: the router. `osm_parse.py` and `build_stream.py` turn the extract into arrays on disk (`mapdata/ohio.graph/`, see `disk.py`). `graph.py` maps them. `grid.py` is the spatial index (roads near a point, a route's corridor). `costs.py` weights each road for a request. `turns.py` prices every turn. `search.py` runs scipy's Dijkstra over the turns. `summarize.py` works out the main-road share and the roads used. `maneuvers.py` reads roundabouts, ramps, merges and forks off the map, and `steps.py` turns the line into turn-by-turn steps.
 - `app/routes/planner.py` and `saved_routes.py`: the API (see `config/api.md`).
-- `static/js/planner.js`, `map.js` (Leaflet, vendored), `export.js`, `saved_routes.js`, `account_data.js`: the screens.
+- `static/js/planner.js`, `map.js` (Leaflet, vendored), `export.js`, `saved_routes.js`, `account_data.js`: the screens. `navigate.js`, `gps.js` and `compass.js` drive a route; `offline.js`, `offline_tiles.js` and `static/sw.js` keep it for offline use.
+
+## Driving
+
+- **Turn by turn** (*Navigate*, on a planned or saved route): follows the phone's GPS, says each turn ahead (half a mile, 500 ft, now; a highway exit also at 1¼ miles), shows the distance and time left, and replans from where you are when you leave the route. It needs the page on HTTPS (the Cloudflare Tunnel) for the GPS.
+- **Maneuvers from the map:** roundabouts ("take the second exit"), ramps with their exit number and signs ("Take exit 12A toward SR 37, Delaware"), merges and forks, from OpenStreetMap's `junction=roundabout`, `*_link` roads, `motorway_junction` exit numbers and `destination` signs. Maps built before format 5 have no roundabouts or exit numbers until they are rebuilt on the Map data screen; ramps, merges and forks work on them.
+- **Heading:** moving, the GPS course; stopped or slow, the phone's compass (iOS asks the first time). Heading-up keeps the road ahead at the top.
+- **Full screen** where the browser allows it (Android, desktop); on an iPhone, *Add to Home Screen* gives the same.
+
+## Offline
+
+- **Download for offline** (the cloud button on the planner, on Navigate, or a saved route's menu) keeps the route and the map along it on the phone, so Navigate keeps working with no signal. Each download starts from a 1 km wide strip at street detail, and both can be changed for that download; the dialog estimates the size first.
+- The map is OpenFreeMap's vector map: OpenStreetMap's own tile servers forbid fetching ahead. With no signal, Navigate switches to it by itself and back when the signal returns.
+- Opened with no connection, the app shows the *Offline downloads* list and Navigate only. Rerouting needs a connection; until it is back, Navigate says so and carries on along the route.
+- Downloads live in the browser's storage (the service worker `static/sw.js` and IndexedDB). The browser may clear them when space runs low unless the app is added to the home screen. Signing out deletes them.
 
 ## Alternatives, exports and your data
 
 - **Alternative routes:** the planner offers up to `routing.alternatives` routes (5 by default; *Routes to offer* on the result card), best first. Our router finds alternatives by counting the roads it already used 1.4× over and searching again, and keeps a route only if it shares under 70% of its length with the ones kept and scores within 1.5× of the best. Hover a route in the list to see it on the map, or click a line to pick it. Plans are cached on the server (15 min) and in the browser (the last 20), so going back to a request is instant, with the route you picked. A saved route remembers which alternative was picked.
-- **Exports** (the *Export* menu): GPX track, GPX route (a shaping point every km, for Garmin and TomTom units that want a route), Garmin course (TCX), TomTom itinerary (ITN), KML (Google Earth, My Maps), GeoJSON, CSV, and a Google Maps link (up to 9 points along the way; Google plans between them).
+- **Exports** (the *Export* menu): GPX track, GPX route (a shaping point every km, for Garmin and TomTom units that want a route), Garmin course (TCX), TomTom itinerary (ITN), KML (Google Earth, My Maps), GeoJSON, CSV, a Google Maps link (up to 9 points along the way; Google plans between them), an Apple Maps link (start and end only), and *Share…*, which hands the GPX track to another app through the phone's share sheet.
 - **Your data** (Settings): one JSON file with your saved routes, planner defaults, shortcuts and themes, to download, or to load into this or another account (`GET /api/account/export`, `POST /api/account/import`). Loading skips routes you already have. API keys are left out.
 
 Built from the python-webserver template: sign-in by login link, optional two-factor, everything stored encrypted in one SQLite file.

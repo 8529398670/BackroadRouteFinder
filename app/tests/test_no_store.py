@@ -41,3 +41,11 @@ class NoStoreTest(RoutesTestCase):
             cache = self.client.get(path).headers["cache-control"]
             self.assertIn("private", cache, path)
             self.assertIn("no-cache", cache, path)
+
+    def test_service_worker_is_revalidated(self) -> None:
+        """static/sw.js keeps the page for offline use; a stale copy would keep
+        an old page, so the browser must ask for it again each time."""
+        response = self.client.get("/sw.js")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("javascript", response.headers["content-type"])
+        self.assertIn("no-cache", response.headers["cache-control"])

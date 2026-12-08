@@ -47,6 +47,10 @@ CONTENT_SECURITY_POLICY = "; ".join(
         # labels on, OpenFreeMap's vector tiles, style, fonts and sprites,
         # fetched by MapLibre (static/js/basemap.js). Nothing of theirs runs
         # here (MapLibre and its worker are vendored), and they get no cookies.
+        # The service worker (static/sw.js, a script of ours, so script-src
+        # covers it) keeps OpenFreeMap's style, fonts and the tiles of routes
+        # downloaded for offline use; never OpenStreetMap's, whose policy
+        # forbids it. Those fetches are CORS ones, so COEP below still holds.
         "img-src 'self' data: blob: https://tile.openstreetmap.org https://tiles.openfreemap.org",
         "font-src 'self'",
         "connect-src 'self' https://tiles.openfreemap.org",

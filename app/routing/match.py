@@ -19,7 +19,7 @@ from __future__ import annotations
 import numpy as np
 from scipy.spatial import cKDTree
 
-from app.routing import grid
+from app.routing import grid, maneuvers
 from app.routing.costs import Rating
 from app.routing.graph import Graph
 from app.routing.snap import pieces_of
@@ -197,6 +197,7 @@ def measure(graph: Graph, coords: list[tuple[float, float]], seconds: float | No
         else:
             via.append(Via(name=name, main=is_main, meters=metres, seconds=secs))
     out.via = _fold(via)
+    out.marks = maneuvers.marks(graph, maneuvers.legs_from_samples(graph, segments, on_map, STEP_M))
     return out, off_map
 
 

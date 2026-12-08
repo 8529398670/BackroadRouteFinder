@@ -5,7 +5,11 @@ whoever planned it, after nudges, locks and reversing.
 The roads in via carry their lengths, but short bits are folded away and
 another engine's line is only measured on our map, so a road's end is only
 known roughly. Each change of road is therefore put at the sharpest corner
-near where the lengths say it is; a corner is where a turn happens."""
+near where the lengths say it is; a corner is where a turn happens.
+
+Roundabouts, ramps, merges and forks come from the map (maneuvers.py) as
+marks at points; each is put where the line passes its point, and takes over
+the turn found there, or becomes a step of its own."""
 from __future__ import annotations
 
 import bisect
@@ -21,11 +25,15 @@ STRAIGHT_DEG = 20.0
 SLIGHT_DEG = 45.0
 SHARP_DEG = 135.0
 UTURN_DEG = 170.0
+# A mark takes over a turn or continue step this close to it.
+MARK_SNAP_M = 80.0
+# A mark farther than this from the line is not on it.
+MARK_OFF_M = 60.0
 
 
 @dataclass
 class Step:
-    type: str  # depart, turn, continue, waypoint, arrive
+    type: str  # depart, turn, continue, waypoint, arrive, roundabout, off_ramp, on_ramp, merge, fork
     modifier: str  # straight, slight_left, left, sharp_left, slight_right, right, sharp_right, uturn ("" for depart/arrive/waypoint)
     road: str  # the road driven after this step ("" when it has no name)
     lat: float
@@ -33,6 +41,9 @@ class Step:
     along_m: float  # metres from the start of the line
     meters: float  # to the next step
     seconds: float  # to the next step
+    exit: int = 0  # roundabout: which exit, counting from 1
+    ref: str = ""  # exit number on the sign
+    toward: str = ""  # route numbers and places on the sign
 
 
 def metres(a: tuple[float, float], b: tuple[float, float]) -> float:
@@ -125,10 +136,12 @@ def flatten(runs: list[list[list[float]]]) -> list[tuple[float, float]]:
     return out
 
 
-def build(coords: list[tuple[float, float]], via: list, seconds: float, stops: list[tuple[float, float]] | None = None) -> list[Step]:
+def build(coords: list[tuple[float, float]], via: list, seconds: float, stops: list[tuple[float, float]] | None = None,
+          marks: list | None = None) -> list[Step]:
     """via: the roads followed, in order (anything with name, meters and
     seconds); seconds: the whole route's time; stops: the points driven
-    through between the start and the end (not nudges)."""
+    through between the start and the end (not nudges); marks: the
+    maneuvers along it (maneuvers.Mark)."""
     if len(coords) < 2:
         return []
     line = Line(coords)
@@ -140,7 +153,7 @@ def build(coords: list[tuple[float, float]], via: list, seconds: float, stops: l
     scale = total / via_total if via_total > 0 else 1.0
 
     # Where each road starts along the line, and the time curve the roads give.
-    marks: list[tuple[int, float]] = []  # (index of the corner, degrees turned)
+    corners: list[tuple[int, float]] = []  # (index of the corner, degrees turned)
     lo = 0
     run_m = 0.0
     for road in roads[:-1]:
@@ -156,16 +169,18 @@ def build(coords: list[tuple[float, float]], via: list, seconds: float, stops: l
             best_i = max(line.index_near(run_m, lo), lo)
             best_turn = line.turn(best_i)
         best_i = min(best_i, len(coords) - 1)
-        marks.append((best_i, best_turn))
+        corners.append((best_i, best_turn))
         lo = best_i
 
     time_at = _time_curve(roads, scale, total, seconds)
 
     steps: list[Step] = [Step("depart", "", roads[0].name if roads else "", *coords[0], 0.0, 0.0, 0.0)]
-    for k, (i, turned) in enumerate(marks):
+    for k, (i, turned) in enumerate(corners):
         modifier = modifier_of(turned)
         kind = "continue" if modifier == "straight" else "turn"
         steps.append(Step(kind, modifier, roads[k + 1].name, *coords[i], line.cum[i], 0.0, 0.0))
+    if marks:
+        steps = _apply_marks(steps, line, marks)
 
     lo = 0
     for stop in stops or []:
@@ -183,6 +198,46 @@ def build(coords: list[tuple[float, float]], via: list, seconds: float, stops: l
     for step in steps:
         step.lat, step.lon = round(step.lat, 6), round(step.lon, 6)
         step.along_m, step.meters, step.seconds = round(step.along_m, 1), round(step.meters, 1), round(step.seconds, 1)
+    return steps
+
+
+def _apply_marks(steps: list[Step], line: Line, marks: list) -> list[Step]:
+    """The marks on the line, in order, each taking over the turn or
+    continue step near it or added as a step of its own."""
+    lo = 0
+    for mark in sorted(marks, key=lambda m: m.at_m):
+        point = (mark.lat, mark.lon)
+        i = line.nearest(point, lo)
+        if metres(point, line.points[i]) > MARK_OFF_M:
+            continue
+        along = line.cum[i]
+        if mark.kind == "roundabout":
+            out = (mark.out_lat, mark.out_lon)
+            j = line.nearest(out, i)
+            if metres(out, line.points[j]) > MARK_OFF_M:
+                continue
+            end = line.cum[j]
+            inside = [s for s in steps if s.type in ("turn", "continue") and along - MARK_SNAP_M <= s.along_m <= end + MARK_SNAP_M]
+            road = inside[-1].road if inside else _road_at(steps, end)
+            steps = [s for s in steps if s not in inside]
+            turned = (bearing(line.at(end), line.at(end + ARM_M)) - bearing(line.at(along - ARM_M), line.at(along)) + 540.0) % 360.0 - 180.0
+            steps.append(Step("roundabout", modifier_of(turned), road, *line.points[i], along, 0.0, 0.0, exit=mark.exit))
+            steps.sort(key=lambda s: s.along_m)
+            lo = j
+            continue
+        lo = i
+        near = [s for s in steps if s.type in ("turn", "continue") and abs(s.along_m - along) <= MARK_SNAP_M]
+        side = mark.side or "right"
+        if near:
+            step = min(near, key=lambda s: abs(s.along_m - along))
+            step.type = mark.kind
+            if step.modifier in ("", "straight", "slight_left", "slight_right") or not step.modifier.endswith(side):
+                step.modifier = "slight_" + side
+        else:
+            step = Step(mark.kind, "slight_" + side, "", *line.points[i], along, 0.0, 0.0)
+            steps.append(step)
+            steps.sort(key=lambda s: s.along_m)
+        step.ref, step.toward = mark.ref, mark.toward
     return steps
 
 

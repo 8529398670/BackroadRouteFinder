@@ -6,7 +6,7 @@ import unittest
 from dataclasses import dataclass
 
 from app.core.middleware import PLAIN_HEADERS, SECURE_HEADERS
-from app.routing import steps
+from app.routing import maneuvers, steps
 
 # About 1 km in latitude; longitude scaled near the equator is the same.
 KM = 1 / 111.195
@@ -74,6 +74,40 @@ class StepsTest(unittest.TestCase):
         out = steps.build(dense((0, 0), (KM, 0)), [Road("", 1000, 60)], 60)
         self.assertEqual([s.type for s in out], ["depart", "arrive"])
         self.assertEqual(out[0].seconds, 60)
+
+    def test_roundabout_mark_replaces_the_turns_inside_it(self) -> None:
+        # North 1 km, a little jog east through a roundabout (two corners
+        # 60 m apart), then north again on Elm: two turns without the mark.
+        line = dense((0, 0), (KM, 0), (KM, 0.06 * KM), (2 * KM, 0.06 * KM))
+        roads = [Road("Main", 1000, 60), Road("Circle", 60, 5), Road("Elm", 1000, 60)]
+        plain = steps.build(line, roads, 125)
+        self.assertEqual([s.type for s in plain], ["depart", "turn", "turn", "arrive"])
+        mark = maneuvers.Mark("roundabout", KM, 0, exit=2, out_lat=KM, out_lon=0.06 * KM, at_m=1000)
+        out = steps.build(line, roads, 125, marks=[mark])
+        self.assertEqual([s.type for s in out], ["depart", "roundabout", "arrive"])
+        self.assertEqual((out[1].exit, out[1].road, out[1].modifier), (2, "Elm", "straight"))
+        self.assertAlmostEqual(sum(s.meters for s in out), sum(s.meters for s in plain), delta=1)
+
+    def test_ramp_mark_upgrades_the_turn_near_it(self) -> None:
+        line = dense((0, 0), (KM, 0), (2 * KM, 0.5 * KM))
+        roads = [Road("I-70", 1000, 40), Road("Lake Rd", 1100, 60)]
+        mark = maneuvers.Mark("off_ramp", KM + 0.03 * KM, 0.015 * KM, side="right", ref="12A", toward="Delaware", at_m=1030)
+        out = steps.build(line, roads, 100, marks=[mark])
+        self.assertEqual([s.type for s in out], ["depart", "off_ramp", "arrive"])
+        self.assertEqual((out[1].modifier, out[1].ref, out[1].toward, out[1].road), ("slight_right", "12A", "Delaware", "Lake Rd"))
+
+    def test_mark_far_from_any_step_is_a_step_of_its_own(self) -> None:
+        line = dense((0, 0), (3 * KM, 0))
+        mark = maneuvers.Mark("merge", 1.5 * KM, 0, side="left", at_m=1500)
+        out = steps.build(line, [Road("I-70", 3000, 100)], 100, marks=[mark])
+        self.assertEqual([(s.type, s.modifier) for s in out], [("depart", ""), ("merge", "slight_left"), ("arrive", "")])
+        self.assertAlmostEqual(out[1].along_m, 1500, delta=25)
+
+    def test_mark_off_the_line_is_left_out(self) -> None:
+        line = dense((0, 0), (3 * KM, 0))
+        mark = maneuvers.Mark("merge", 1.5 * KM, 0.5 * KM, side="left", at_m=1500)
+        out = steps.build(line, [Road("I-70", 3000, 100)], 100, marks=[mark])
+        self.assertEqual([s.type for s in out], ["depart", "arrive"])
 
     def test_flatten_keeps_the_shared_point_once(self) -> None:
         self.assertEqual(steps.flatten([[[0, 0], [1, 1]], [[1, 1], [2, 2]]]), [(0, 0), (1, 1), (2, 2)])

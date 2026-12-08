@@ -2861,6 +2861,10 @@
             "description": "Metres from the start of the line.",
             "type": "number"
           },
+          "exit": {
+            "description": "For roundabout: which exit to take, counting from 1; 0 otherwise.",
+            "type": "integer"
+          },
           "lat": {
             "type": "number"
           },
@@ -2872,7 +2876,11 @@
             "type": "number"
           },
           "modifier": {
-            "description": "For turn and continue: straight, slight_left, left, sharp_left, slight_right, right, sharp_right or uturn; empty otherwise.",
+            "description": "For turn, continue and the maneuvers: straight, slight_left, left, sharp_left, slight_right, right, sharp_right or uturn (a roundabout: the way out against the way in); empty otherwise.",
+            "type": "string"
+          },
+          "ref": {
+            "description": "The exit number on the sign (off_ramp, fork); empty when unknown.",
             "type": "string"
           },
           "road": {
@@ -2883,8 +2891,12 @@
             "description": "To the next step.",
             "type": "number"
           },
+          "toward": {
+            "description": "Route numbers and places on the sign; empty when unknown.",
+            "type": "string"
+          },
           "type": {
-            "description": "depart, turn, continue (straight on onto another road), waypoint (a stop) or arrive.",
+            "description": "depart, turn, continue (straight on onto another road), waypoint (a stop), arrive, roundabout, off_ramp, on_ramp, merge or fork.",
             "type": "string"
           }
         },

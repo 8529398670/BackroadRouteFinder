@@ -17,6 +17,8 @@ const Export = {
     { id: "itn" , ext: "itn" , type: "text/plain" },
     { id: "csv" , ext: "csv" , type: "text/csv" },
     { id: "google" , link: true },
+    { id: "apple" , link: true },
+    { id: "share" , action: true },
   ],
   SHAPING_METRES: 1000,
   ITN_MAX_POINTS: 255,
@@ -223,6 +225,48 @@ const Export = {
     return "https://www.google.com/maps/dir/?" + params.toString();
   },
 
+  // An Apple Maps directions link: start and end only (Apple takes no
+  // points between), so Apple plans its own way.
+  apple( name , stops , route ) {
+    const points = this.line( route );
+    const at = ( p ) => p[ 0 ].toFixed( 6 ) + "," + p[ 1 ].toFixed( 6 );
+    const params = new URLSearchParams( { saddr: at( points[ 0 ] ) , daddr: at( points[ points.length - 1 ] ) , dirflg: "d" } );
+    return "https://maps.apple.com/?" + params.toString();
+  },
+
+  canShare() {
+    return typeof navigator.share === "function";
+  },
+
+  // The phone's share sheet: the GPX track as a file (to OsmAnd, Organic
+  // Maps, Messages...) where the browser can share files, else the Google
+  // Maps link; with no share sheet, the link is copied.
+  share( name , stops , route ) {
+    const fileName = this.fileName( name ) + ".gpx";
+    const link = this.google( name , stops , route );
+    const quiet = ( error ) => { if ( !error || error.name !== "AbortError" ) this.copyText( link ); };
+    if ( typeof File === "function" && navigator.canShare ) {
+      const file = new File( [ this.gpx( name , stops , route ) ] , fileName , { type: "application/gpx+xml" } );
+      if ( navigator.canShare( { files: [ file ] } ) ) {
+        navigator.share( { files: [ file ] , title: name } ).catch( quiet );
+        return;
+      }
+    }
+    if ( this.canShare() ) {
+      navigator.share( { title: name , text: Format.fill( "plan.share_text" , { name: name } ) , url: link } ).catch( quiet );
+      return;
+    }
+    this.copyText( link );
+  },
+
+  // No share sheet: the link to the clipboard, or (no clipboard on plain
+  // http) opened, which is the next best thing.
+  copyText( text ) {
+    const fallback = () => window.open( text , "_blank" , "noopener" );
+    if ( !navigator.clipboard ) { fallback(); return; }
+    navigator.clipboard.writeText( text ).then( () => Dom.toast( I18n.get( "ui.copied" ) , "ok" ) , fallback );
+  },
+
   fileName( name ) {
     return name.replace( /[^A-Za-z0-9 _-]+/g , "" ).trim().replace( /\s+/g , "-" ) || "route";
   },
@@ -230,6 +274,11 @@ const Export = {
   run( formatId , name , stops , route ) {
     const format = this.FORMATS.find( ( f ) => f.id === formatId );
     if ( !format || !route ) return;
+    if ( format.action ) {
+      // Straight from the click, so the share sheet still counts as the person's own doing.
+      this[ format.id ]( name , stops , route );
+      return;
+    }
     const made = this[ format.id ]( name , stops , route );
     if ( format.link ) {
       window.open( made , "_blank" , "noopener" );

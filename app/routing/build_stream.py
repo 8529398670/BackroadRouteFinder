@@ -48,7 +48,10 @@ from scipy.sparse.csgraph import connected_components
 from app.routing import classes, grid, turns
 from app.routing.disk import ArrayDir, Partitions, chunks, peak_rss_mb, ranges, rows_for
 
-FORMAT_VERSION = 4
+FORMAT_VERSION = 5
+# Formats graph.load still opens: format 4 lacks seg_junction and seg_sign, so
+# its routes have no roundabouts or exit numbers until the map is rebuilt.
+READABLE_VERSIONS = (4, 5)
 CONTROL_NEAR_M = 40.0
 EARTH_RADIUS_M = 6_371_008.8
 TILE_DEG = 1.0
@@ -58,7 +61,7 @@ DEFAULT_BUDGET_MB = 512
 WAY_COLUMNS = {
     "way_len": np.int32, "way_class": np.uint8, "way_kmh": np.float32, "way_oneway": np.int8,
     "way_unpaved": np.bool_, "way_category": np.uint8, "way_restricted": np.bool_, "way_name": np.int32,
-    "way_id": np.int64,
+    "way_id": np.int64, "way_junction": np.uint8, "way_sign": np.int32,
 }
 
 
@@ -74,7 +77,7 @@ class WayWriter:
 
     FLUSH_POSITIONS = 1 << 20
     _CODES = {"way_len": "i", "way_class": "B", "way_kmh": "f", "way_oneway": "b", "way_unpaved": "B", "way_category": "B",
-              "way_restricted": "B", "way_name": "i", "way_id": "q"}
+              "way_restricted": "B", "way_name": "i", "way_id": "q", "way_junction": "B", "way_sign": "i"}
 
     def __init__(self, work: ArrayDir) -> None:
         self.work = work
@@ -86,6 +89,9 @@ class WayWriter:
         self.stops = work.appender("stop_ids", np.int64)
         self.names: list[str] = [""]
         self.name_index: dict[str, int] = {"": 0}
+        # motorway_junction node id -> its exit number ("12A"); nodes come
+        # before ways in a .pbf, so it is complete by the time ways are read.
+        self.exits: dict[int, str] = {}
         self.ways = 0
         self._reset()
 
@@ -113,11 +119,14 @@ class WayWriter:
             self.names.append(label)
         return found
 
+    def exit_node(self, node_id: int, ref: str) -> None:
+        self.exits[node_id] = ref
+
     def control(self, node_id: int, kind: str) -> None:
         (self._signals if kind == "signal" else self._stops).append(node_id)
 
     def add(self, refs, lat, lon, road_class: int, kmh: float, oneway: int, unpaved: bool, category: int,
-            restricted: bool, name: int, way_id: int) -> None:
+            restricted: bool, name: int, way_id: int, junction: int = 0, sign: int = 0) -> None:
         self._refs.extend(refs)
         self._lat.extend(lat)
         self._lon.extend(lon)
@@ -131,6 +140,8 @@ class WayWriter:
         c["way_restricted"].append(1 if restricted else 0)
         c["way_name"].append(name)
         c["way_id"].append(way_id)
+        c["way_junction"].append(junction)
+        c["way_sign"].append(sign)
         self.ways += 1
         if len(self._refs) >= self.FLUSH_POSITIONS:
             self._flush()
@@ -152,6 +163,9 @@ class WayWriter:
         c["way_restricted"].add(ways.restricted)
         c["way_name"].add(remap[ways.name_id])
         c["way_id"].add(ways.way_ids)
+        count = len(ways.road_class)
+        c["way_junction"].add(ways.junction if ways.junction is not None else np.zeros(count, dtype=np.uint8))
+        c["way_sign"].add(remap[ways.sign] if ways.sign is not None else np.zeros(count, dtype=np.int32))
         self.signals.add(ways.signals)
         self.stops.add(ways.stops)
         self.ways += len(ways.road_class)
@@ -339,6 +353,7 @@ def _segments(work: ArrayDir, nodes: int, budget: Budget, say) -> int:
         "seg_class": work.appender("seg_class", np.uint8), "seg_oneway": work.appender("seg_oneway", np.int8),
         "seg_unpaved": work.appender("seg_unpaved", np.bool_), "seg_category": work.appender("seg_category", np.uint8),
         "seg_restricted": work.appender("seg_restricted", np.bool_), "seg_name": work.appender("seg_name", np.int32),
+        "seg_junction": work.appender("seg_junction", np.uint8), "seg_sign": work.appender("seg_sign", np.int32),
         "seg_stop_a": work.appender("seg_stop_a", np.bool_), "seg_stop_b": work.appender("seg_stop_b", np.bool_),
     }
     way_count = len(starts) - 1
@@ -411,6 +426,8 @@ def _segments(work: ArrayDir, nodes: int, budget: Budget, say) -> int:
         out["seg_category"].add(ways["way_category"][seg_way])
         out["seg_restricted"].add(ways["way_restricted"][seg_way])
         out["seg_name"].add(ways["way_name"][seg_way])
+        out["seg_junction"].add(ways["way_junction"][seg_way])
+        out["seg_sign"].add(ways["way_sign"][seg_way])
         out["seg_stop_a"].add(stop_a)
         out["seg_stop_b"].add(stop_b)
         made += len(g0)
@@ -604,7 +621,7 @@ def _write_final(work: ArrayDir, out: ArrayDir, nodes: int, kept_nodes: int, seg
         target.flush()
 
     simple = ("seg_len", "seg_kmh", "seg_class", "seg_oneway", "seg_unpaved", "seg_category", "seg_restricted", "seg_name",
-              "seg_stop_a", "seg_stop_b")
+              "seg_junction", "seg_sign", "seg_stop_a", "seg_stop_b")
     for name in simple:
         source = work.open(name)
         target = out.create(name, source.dtype, segments)
@@ -853,6 +870,8 @@ def finish(work: ArrayDir, out_dir: Path, names: list[str], source: str, budget_
     signals = int(np.count_nonzero(np.asarray(out.open("node_signal"))))
     stops = sum(int(np.count_nonzero(np.asarray(out.open(n)))) for n in ("seg_stop_a", "seg_stop_b", "node_stop"))
     restricted = int(np.count_nonzero(np.asarray(out.open("seg_restricted"))))
+    roundabouts = int(np.count_nonzero(np.asarray(out.open("seg_junction"))))
+    signed = int(np.count_nonzero(np.asarray(out.open("seg_sign"))))
     meta = {
         "version": FORMAT_VERSION,
         "source": source,
@@ -870,6 +889,8 @@ def finish(work: ArrayDir, out_dir: Path, names: list[str], source: str, budget_
         "classes": list(classes.CLASSES),
         "categories": list(classes.CATEGORIES),
         "restricted_segments": restricted,
+        "roundabout_segments": roundabouts,
+        "signed_segments": signed,
         "names": len(names),
     }
     (temp / "meta.json").write_text(json.dumps(meta, indent=1))
@@ -948,6 +969,8 @@ def convert_npz(npz: Path, out_dir: Path, budget_mb: int = DEFAULT_BUDGET_MB, pr
                 category, restricted = old_categories(data["seg_class"], data["seg_name"], names)
                 work.write("seg_category", category)
                 work.write("seg_restricted", restricted)
+            work.write("seg_junction", np.zeros(len(data["seg_a"]), dtype=np.uint8))
+            work.write("seg_sign", np.zeros(len(data["seg_a"]), dtype=np.int32))
         work.write("way_start", np.zeros(1, dtype=np.int64))  # marks steps A-C as done
         return finish(work, out_dir, names, meta.get("source", npz.name), budget_mb, progress, began)
     finally:

@@ -38,6 +38,11 @@ const App = {
     try {
       me = await Api.me();
     } catch ( error ) {
+      // No signal, but routes downloaded for it: those can still be driven.
+      if ( error.offline && !Viewer.tokenInPath() && await Offline.hasAny() ) {
+        await this.renderOffline();
+        return;
+      }
       this.showError( I18n.get( "errors.network" ) );
     }
 
@@ -207,6 +212,8 @@ const App = {
     loading.push( Planner.init( me ) );
     loading.push( SavedRoutes.init( me ) );
     Navigate.init();
+    loading.push( Offline.init() );
+    this.registerWorker();
     loading.push( ProviderKeys.init( me ) );
     AccountData.init();
 
@@ -333,7 +340,37 @@ const App = {
     }
   },
 
+  // The service worker (sw.js) keeps the page and downloaded maps for when
+  // there is no signal. Only on a secure page, where browsers allow one.
+  registerWorker() {
+    if ( !( "serviceWorker" in navigator ) || !window.isSecureContext ) return;
+    navigator.serviceWorker.register( "/sw.js" , { scope: "/" } ).catch( () => {} );
+  },
+
+  // Offline with downloaded routes: the downloads list and Navigate only.
+  // Everything else needs the server.
+  async renderOffline() {
+    Dom.show( Dom.get( "main" ) , true );
+    Dom.show( Dom.get( "signed-in" ) , true );
+    Dom.show( Dom.get( "app-nav" ) , true );
+    Dom.show( Dom.get( "offline-banner" ) , true );
+    Dom.all( "#routes-panel > section.card:not(#offline-card)" ).forEach( ( card ) => Dom.show( card , false ) );
+    Dom.all( "#routes-panel [data-write], #routes-export" ).forEach( ( control ) => Dom.show( control , false ) );
+    // Nav offers only the screens still on the page.
+    Dom.all( "section.view[data-view]" ).forEach( ( view ) => {
+      if ( view.dataset.view !== "routes" && view.dataset.view !== "navigate" ) view.remove();
+    } );
+    Nav.fallback = "routes";
+    Navigate.init();
+    await Offline.init( { offline: true } );
+    // Back online: start over properly.
+    window.addEventListener( "online" , () => window.location.reload() , { once: true } );
+    Nav.init();
+  },
+
   async onLogout() {
+    // A downloaded route says where someone drives; it does not outlive the session.
+    await Offline.removeAll();
     try {
       await Api.logout();
     } catch ( error ) {

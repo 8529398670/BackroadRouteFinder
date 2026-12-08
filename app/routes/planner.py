@@ -122,15 +122,20 @@ class Step(Reply):
     api_name: ClassVar[str] = "Step"
     api_doc: ClassVar[str] = ("A turn-by-turn step: what to do at a point on the line, worked out from the line and the roads "
                               "it follows, then how far and how long to the next step.")
-    type: Annotated[str, Meta(description="depart, turn, continue (straight on onto another road), waypoint (a stop) or arrive.")]
-    modifier: Annotated[str, Meta(description="For turn and continue: straight, slight_left, left, sharp_left, slight_right, "
-                                              "right, sharp_right or uturn; empty otherwise.")]
+    type: Annotated[str, Meta(description="depart, turn, continue (straight on onto another road), waypoint (a stop), arrive, "
+                                          "roundabout, off_ramp, on_ramp, merge or fork.")]
+    modifier: Annotated[str, Meta(description="For turn, continue and the maneuvers: straight, slight_left, left, sharp_left, "
+                                              "slight_right, right, sharp_right or uturn (a roundabout: the way out against the "
+                                              "way in); empty otherwise.")]
     road: Annotated[str, Meta(description="The road driven after this step; empty when it has no name.")]
     lat: float
     lon: float
     along_m: Annotated[float, Meta(description="Metres from the start of the line.")]
     meters: Annotated[float, Meta(description="To the next step.")]
     seconds: Annotated[float, Meta(description="To the next step.")]
+    exit: Annotated[int, Meta(description="For roundabout: which exit to take, counting from 1; 0 otherwise.")] = 0
+    ref: Annotated[str, Meta(description="The exit number on the sign (off_ramp, fork); empty when unknown.")] = ""
+    toward: Annotated[str, Meta(description="Route numbers and places on the sign; empty when unknown.")] = ""
 
 
 class PlannedRoute(Reply):
@@ -462,7 +467,8 @@ def _reply(result: sources.Plan, shape_snaps: list, ring: list, ring_sectors: li
             runs=[Run(main=run.main, coords=run.coords) for run in choice.summary.runs],
             via=[Via(name=v.name, main=v.main, meters=round(v.meters, 1), seconds=round(v.seconds, 1)) for v in choice.summary.via],
             steps=[Step(**vars(step)) for step in steps.build(steps.flatten([run.coords for run in choice.summary.runs]),
-                                                                choice.summary.via, choice.summary.seconds, stops)],
+                                                                choice.summary.via, choice.summary.seconds, stops,
+                                                                marks=choice.summary.marks)],
         )
         for choice in result.routes
     ]

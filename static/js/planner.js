@@ -119,6 +119,9 @@ const Planner = {
       const trip = this.navigation();
       if ( trip ) Navigate.start( trip );
     } );
+    Dom.get( "plan-offline" ).addEventListener( "click" , () => {
+      Offline.open( this.navigation() , { savedId: this.link && this.link.id ? this.link.id : null } );
+    } );
     Dom.get( "plan-reset-shape" ).addEventListener( "click" , () => this.resetShape() );
     Dom.all( "input[name=plan-edit-mode]" ).forEach( ( radio ) => {
       radio.addEventListener( "change" , () => { if ( radio.checked ) this.setEditMode( radio.value ); } );

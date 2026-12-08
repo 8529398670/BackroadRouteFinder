@@ -20,7 +20,11 @@ const Api = {
       // Never reached the server, so only the browser can log it. Its own
       // words for this ("Failed to fetch") mean nothing to anyone reading them.
       Track.failed( path , 0 );
-      throw new Error( I18n.get( "errors.network" ) || networkError.message );
+      const offline = new Error( I18n.get( "errors.network" ) || networkError.message );
+      // No answer at all, as opposed to an answer that was an error: the
+      // phone is offline, or the server is down (offline.js starts from it).
+      offline.offline = true;
+      throw offline;
     }
 
     // Which build answered: a page left open across a deploy hears about it
