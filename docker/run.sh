@@ -84,7 +84,8 @@ resolve_data_dir
 # could be written. A changed data_dir waits for a yes at the host
 # (confirm_docker_changes), and on top of that: never the root or a home directory, and only a
 # directory that is new, empty, or already this app's (it has control.db, or
-# app.db from before instances, or the marker this script leaves).
+# app.db from before instances, or the
+# marker this script leaves).
 DATA_MARKER=".backroad-route-finder-data"
 case "$DATA_DIR" in
   ""|"/"|"$HOME"|"$( dirname "$HOME" )")
