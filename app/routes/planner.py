@@ -14,7 +14,8 @@ from starlette.requests import Request
 
 from app.apidocs import QUERY, NoInput, Reply, route
 from app.apidocs import Request as RequestType
-from app.core.security import actor_from
+from app.core.db import Store
+from app.core.security import actor_from, manager_from
 from app.models import saved_routes
 from app.models.users import get_owner_id
 from app.routes.helpers import Refused, get_config, get_store
@@ -315,8 +316,17 @@ def engine_urls(request: Request) -> dict[str, str]:
 
 
 def is_owner(request: Request) -> bool:
+    """The owner: in control, or as the seat in an instance (the seat is
+    each instance's owner), by session or key."""
     actor = actor_from(request)
     return actor is not None and actor.user.id == get_owner_id(get_store(request))
+
+
+def control_store(request: Request) -> Store:
+    """control.db, where the whole server's routing engine key policy and any
+    shared key config.yaml could not take are kept (app/models/provider_keys.py).
+    Nothing of an instance is ever read from it."""
+    return manager_from(request).control
 
 
 def access_of(request: Request) -> sources.Access:
@@ -326,9 +336,10 @@ def access_of(request: Request) -> sources.Access:
     store = get_store(request)
     actor = actor_from(request)
     owner = is_owner(request)
-    shared = provider_keys.get_all(store, cfg.secret_key, cfg.file)
-    own = provider_keys.get_user_keys(store, cfg.secret_key, actor.user.id) if actor is not None else {}
-    policy = provider_keys.get_policy(store)
+    control = control_store(request)
+    shared = provider_keys.get_all(control, cfg.file, store)
+    own = provider_keys.get_user_keys(store, actor.user.id) if actor is not None else {}
+    policy = provider_keys.get_policy(control)
     keys, _ = provider_keys.effective(shared, own, policy, owner)
     own_required = frozenset() if owner else frozenset(e for e, mode in policy.items() if mode == provider_keys.OWN)
     return sources.Access(keys=keys, urls=engine_urls(request), timeout=float(cfg.file.providers.timeout_s), own_required=own_required)

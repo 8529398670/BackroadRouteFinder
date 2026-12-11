@@ -162,6 +162,8 @@ def live_config(boot: Config, boot_file: config.File, file: config.File) -> Conf
             ui_clicks=file.logs.ui_clicks,
             echo=file.logs.echo,
         ),
+        # max_open is [restart]: the pool is sized once.
+        instances=replace(config.instances_config(file.instances), max_open=boot.instances.max_open),
         file=file,
     )
 

@@ -6,7 +6,10 @@ places, their keyboard
 shortcuts, their themes and their own routing engine API keys -- and in the
 owner's file, the shared keys and who may use them as well -- so moving to a
 new install needs no keys typed in again. That makes the file a secret: the
-card says so. The owner's whole-server backup (app/core/backup.py) is a
+card says so. The shared keys and their policy are the whole server's, so
+they go in and out only with the owner's own session (security.is_owner),
+never with a key. Both routes live in an instance: in control, where there
+are no saved routes or planner data, they answer 404. The owner's whole-server backup (app/core/backup.py) is a
 different thing and is unchanged.
 
 Loading merges rather than replaces where that is safe: a saved route that is
@@ -28,13 +31,16 @@ from starlette.requests import Request
 
 from app.apidocs import NoInput, Reply, route
 from app.apidocs import Request as RequestType
-from app.core.security import actor_from
+from starlette.responses import Response
+
+from app.core import security
+from app.core.security import Guard, actor_from, in_control
 from app.models import provider_keys, saved_routes, shortcuts, themes, to_iso, utc_now
 from app.models.users import get_user
-from app.routes.helpers import Refused, get_config, get_store
+from app.routes.helpers import Refused, get_config, get_store, not_found
 from app.core.logs import KIND_ADMIN
 from app.routes.logs import audit
-from app.routes.planner import PlannerPrefs, RecentPlace, is_owner
+from app.routes.planner import PlannerPrefs, RecentPlace, control_store
 from app.routes.providers import save_shared_key
 from app.routes.saved_routes import RouteName, RouteOptions, RouteSummary, Waypoint, _options
 from app.routing import costs
@@ -42,6 +48,17 @@ from app.routing.providers import ENGINES
 
 FORMAT = "backroad-route-finder/1"
 MAX_FILE_ROUTES = saved_routes.MAX_PER_USER
+
+
+class InstanceOnly(Guard):
+    """404 in control: a person's data here (saved routes, planner defaults,
+    places, own keys) lives in an instance, and control.db holds none of it
+    (spec INST-8). /api/account/ is open to control for the account itself."""
+
+    statuses = (404,)
+
+    def refuse(self, request: Request) -> Response | None:
+        return not_found("not found") if in_control(request) else None
 
 
 class ExportedRoute(Reply):
@@ -83,7 +100,7 @@ def _clean_keys(keys: dict[str, str] | None) -> dict[str, str]:
 
 @route(
     "GET /api/account/export", summary="Download all your data",
-    tag="Account",
+    tag="Account", use=[InstanceOnly],
     description="Your saved routes, planner defaults, recent places, keyboard shortcuts, themes and routing engine API keys "
     "(the owner's also has the shared keys), as one file to keep or load into another account. Keep it private.",
 )
@@ -92,7 +109,7 @@ def export_account(request: Request, body: NoInput) -> AccountData:
     cfg = get_config(request)
     user = actor_from(request).user
     record = get_user(store, user.id)
-    owner = is_owner(request)
+    owner = security.is_owner(request)
     routes = [
         ExportedRoute(name=r.name, waypoints=[Waypoint(**p) for p in r.waypoints], options=_options(r.options),
                       summary=RouteSummary(**r.summary), created_at=r.created_at)
@@ -115,9 +132,9 @@ def export_account(request: Request, body: NoInput) -> AccountData:
         shortcuts=dict(record.shortcuts) if record else {},
         themes=record.themes if record else None,
         theme_id=record.theme_id if record else "",
-        api_keys=provider_keys.get_user_keys(store, cfg.secret_key, user.id),
-        shared_api_keys=provider_keys.get_all(store, cfg.secret_key, cfg.file) if owner else None,
-        shared_key_policy=provider_keys.get_policy(store) if owner else None,
+        api_keys=provider_keys.get_user_keys(store, user.id),
+        shared_api_keys=provider_keys.get_all(control_store(request), cfg.file, store) if owner else None,
+        shared_key_policy=provider_keys.get_policy(control_store(request)) if owner else None,
     )
 
 
@@ -147,7 +164,7 @@ def _route_key(name: str, waypoints: list[dict], options: dict) -> str:
 
 @route(
     "POST /api/account/import", summary="Load your data from a file",
-    tag="Account", errors=(409,),
+    tag="Account", errors=(409,), use=[InstanceOnly],
     description="Merge a file from GET /api/account/export into your account. Saved routes already here are "
     "skipped and themes are added by id; planner defaults, shortcuts and API keys in the file replace yours. "
     "The owner's file also restores the shared keys and their policy, but only when the owner loads it.",
@@ -165,7 +182,7 @@ def import_account(request: Request, body: ImportAccount) -> ImportReply:
         except shortcuts.ShortcutsError as invalid:
             raise Refused(400, f"shortcuts: {invalid}", field="data") from None
     own_keys = _clean_keys(data.api_keys)
-    owner = is_owner(request)
+    owner = security.is_owner(request)
     shared_keys = _clean_keys(data.shared_api_keys) if owner else {}
     current = get_user(store, user_id)
     if current is None:
@@ -222,13 +239,12 @@ def import_account(request: Request, body: ImportAccount) -> ImportReply:
         shortcuts_replaced = True
     if merged_themes is not None:
         themes.set_user_themes(store, user_id, merged_themes, data.theme_id or current.theme_id, current.themes_builtins)
-    secret_key = get_config(request).secret_key
     for engine_id, key in own_keys.items():
-        provider_keys.set_user_key(store, secret_key, user_id, engine_id, key)
+        provider_keys.set_user_key(store, user_id, engine_id, key)
     for engine_id, key in shared_keys.items():
         save_shared_key(request, engine_id, key)
     if owner and data.shared_key_policy:
-        provider_keys.set_policy(store, {k: v for k, v in data.shared_key_policy.items() if v in provider_keys.POLICIES})
+        provider_keys.set_policy(control_store(request), {k: v for k, v in data.shared_key_policy.items() if v in provider_keys.POLICIES})
     if own_keys or shared_keys:
         audit(request, KIND_ADMIN, "routing engine keys restored from a file",
               {"own": sorted(own_keys), "shared": sorted(shared_keys)})

@@ -10,7 +10,7 @@
 const Viewer = {
   // The token when the address is a public link.
   tokenInPath() {
-    const match = /^\/v\/([A-Za-z0-9_-]{8,64})\/?$/.exec( window.location.pathname );
+    const match = /^\/v\/([A-Za-z0-9_.-]{8,80})\/?$/.exec( window.location.pathname );
     return match ? match[ 1 ] : null;
   },
 

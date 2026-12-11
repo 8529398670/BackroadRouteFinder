@@ -117,7 +117,13 @@ const Nav = {
   // non-admin, a typo, or just "/") shows the planner rather than nothing.
   current() {
     const found = this.find( this.clean( window.location.pathname ) );
-    return found ? found.name : this.fallback;
+    return found ? found.name : this.fallbackName();
+  },
+
+  // The planner, or the account screen where there is none (the owner's
+  // control session, which holds no instance's data).
+  fallbackName() {
+    return this.available( this.fallback ) ? this.fallback : "account";
   },
 
   // A link from before screens had paths: #users, #two-factor,
@@ -134,7 +140,7 @@ const Nav = {
 
   render() {
     const found = this.find( this.clean( window.location.pathname ) );
-    const name = found ? found.name : this.fallback;
+    const name = found ? found.name : this.fallbackName();
     // The address bar says where they are, also after "/" or an unknown path.
     if ( !found ) window.history.replaceState( null , "" , this.pathOf( name ) );
     Track.nav( name );

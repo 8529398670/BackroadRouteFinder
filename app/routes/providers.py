@@ -6,8 +6,10 @@ owner also sets shared keys for everyone, and per engine whether people may
 use the shared key ("shared") or must bring their own ("own"): see
 app/models/provider_keys.py.
 
-A person's own keys are sealed on their account. The owner's shared keys are
-written to config.yaml's provider_keys section, so a restart or a restore
+A person's own keys are sealed on their account, in their instance. The
+owner's shared keys and the policy are the whole server's (every instance
+uses them), so only the owner's own session may change them (role=OWNER):
+the keys are written to config.yaml's provider_keys section, so a restart or a restore
 keeps them (see app/models/provider_keys.py). Neither is ever sent back: a
 card sees only whether one is set and its last four characters (the shared
 keys' hint only on the owner's card). Engines' addresses are ordinary
@@ -29,7 +31,7 @@ from app.models import provider_keys
 from app.core.config import ConfigError
 from app.routes.helpers import Refused, get_config, get_settings, get_store
 from app.routes.logs import audit
-from app.routes.planner import access_of, engine_urls, is_owner
+from app.routes.planner import access_of, control_store, engine_urls, is_owner
 from app.routing import sources
 from app.routing.providers import ENGINES, ProviderError
 
@@ -75,9 +77,10 @@ def _engines(request: Request) -> EnginesReply:
     cfg = get_config(request)
     store = get_store(request)
     access = access_of(request)
-    shared = provider_keys.get_all(store, cfg.secret_key, cfg.file)
-    own = provider_keys.get_user_keys(store, cfg.secret_key, _user_id(request))
-    policy = provider_keys.get_policy(store)
+    control = control_store(request)
+    shared = provider_keys.get_all(control, cfg.file, store)
+    own = provider_keys.get_user_keys(store, _user_id(request))
+    policy = provider_keys.get_policy(control)
     _, origin = provider_keys.effective(shared, own, policy, is_owner(request))
     out = []
     for engine_id, engine in ENGINES.items():
@@ -118,8 +121,7 @@ class SetKey(RequestType):
     description="Saves your own key, sealed in the database. Your plans use it instead of any shared key.",
 )
 def set_key(request: Request, body: SetKey) -> EnginesReply:
-    cfg = get_config(request)
-    if not provider_keys.set_user_key(get_store(request), cfg.secret_key, _user_id(request), body.engine, body.key.strip()):
+    if not provider_keys.set_user_key(get_store(request), _user_id(request), body.engine, body.key.strip()):
         raise Refused.internal("provider key: the signed-in account has no record")
     return _engines(request)
 
@@ -193,10 +195,9 @@ class SharedReply(Reply):
 
 
 def _shared(request: Request) -> SharedReply:
-    store = get_store(request)
-    cfg = get_config(request)
-    shared = provider_keys.get_all(store, cfg.secret_key, cfg.file)
-    policy = provider_keys.get_policy(store)
+    control = control_store(request)
+    shared = provider_keys.get_all(control, get_config(request).file, get_store(request))
+    policy = provider_keys.get_policy(control)
     return SharedReply(engines=[
         SharedEngine(id=engine_id, name=engine.name, needs_key=engine.needs_key, key_set=bool(shared.get(engine_id)),
                      key_hint=provider_keys.hint(shared[engine_id]) if shared.get(engine_id) else "",
@@ -230,16 +231,25 @@ def set_shared_key(request: Request, body: SetKey) -> SharedReply:
 def save_shared_key(request: Request, engine_id: str, key: str) -> str:
     """Write a shared key to config.yaml, and drop any older copy in the
     database. When config.yaml cannot be written (a read-only mount, a file
-    replaced on the host) it is sealed in the database instead, which works
-    the same until the next restart moves it. Says where it went."""
-    store = get_store(request)
+    replaced on the host) it is sealed in control.db instead, which works the
+    same for every instance until the next restart moves it. Says where it
+    went."""
+    control = control_store(request)
     try:
         get_settings(request).set_secret_values({f"provider_keys.{engine_id}": key})
     except ConfigError:
-        provider_keys.set_key(store, get_config(request).secret_key, engine_id, key)
+        provider_keys.set_key(control, engine_id, key)
         return "database"
-    provider_keys.delete_key(store, engine_id)
+    _delete_stored(request, engine_id)
     return "config.yaml"
+
+
+def _delete_stored(request: Request, engine_id: str) -> bool:
+    """Drop a shared key kept in a database: control.db's, and one left in this
+    instance from before instances. Says whether there was one."""
+    in_control = provider_keys.delete_key(control_store(request), engine_id)
+    in_instance = provider_keys.delete_key(get_store(request), engine_id)
+    return in_control or in_instance
 
 
 @route(
@@ -249,7 +259,7 @@ def save_shared_key(request: Request, engine_id: str, key: str) -> str:
 )
 def delete_shared_key(request: Request, body: EngineOnly) -> SharedReply:
     in_file = body.engine in provider_keys.config_keys(get_config(request).file)
-    in_store = provider_keys.delete_key(get_store(request), body.engine)
+    in_store = _delete_stored(request, body.engine)
     if not in_file and not in_store:
         raise Refused(404, "that engine has no shared key")
     if in_file:
@@ -272,8 +282,7 @@ class CopiedReply(SharedReply):
     "shared key for the same engine. The owner's own keys stay.",
 )
 def copy_mine(request: Request, body: NoInput) -> CopiedReply:
-    cfg = get_config(request)
-    own = provider_keys.get_user_keys(get_store(request), cfg.secret_key, _user_id(request))
+    own = provider_keys.get_user_keys(get_store(request), _user_id(request))
     keyed = {engine_id: key for engine_id, key in own.items() if ENGINES[engine_id].needs_key}
     for engine_id, key in keyed.items():
         save_shared_key(request, engine_id, key)
@@ -297,7 +306,7 @@ def set_policy(request: Request, body: SetPolicy) -> SharedReply:
     unknown = [engine_id for engine_id in body.engines if engine_id not in ENGINES]
     if unknown:
         raise Refused(400, f"unknown engine: {', '.join(unknown)}", field="engines")
-    changed = provider_keys.set_policy(get_store(request), dict(body.engines))
+    changed = provider_keys.set_policy(control_store(request), dict(body.engines))
     audit(request, KIND_ADMIN, "routing engine key policy changed", {"policy": changed})
     return _shared(request)
 
@@ -309,7 +318,7 @@ def set_policy(request: Request, body: SetPolicy) -> SharedReply:
 )
 def test_shared(request: Request, body: EngineOnly) -> TestReply:
     cfg = get_config(request)
-    access = sources.Access(keys=provider_keys.get_all(get_store(request), cfg.secret_key, cfg.file), urls=engine_urls(request),
+    access = sources.Access(keys=provider_keys.get_all(control_store(request), cfg.file, get_store(request)), urls=engine_urls(request),
                             timeout=float(cfg.file.providers.timeout_s))
     if ENGINES[body.engine].needs_key and not access.keys.get(body.engine):
         return TestReply(ok=False, message="no shared key set", milliseconds=0, routes=0, seconds=0, meters=0)

@@ -8,6 +8,10 @@
 //
 // Keys go to the server and are sealed in the database. None is ever sent
 // back: a row shows only that a key is set and its last four characters.
+//
+// The shared keys and the policy are the whole server's, for every instance.
+// In control (me.scope "c") the owner has only that card: their own keys
+// live in an instance.
 // Engines with no key (Valhalla, OSRM) use their address from the server
 // settings' Providers section.
 const ProviderKeys = {
@@ -15,14 +19,17 @@ const ProviderKeys = {
 
   async init( me ) {
     this.me = me;
+    const inControl = me.scope === "c";
     if ( me.is_owner ) {
       Dom.show( Dom.get( "shared-keys-card" ) , true );
       Dom.get( "shared-all-shared" ).addEventListener( "click" , () => this.setAll( "shared" ) );
       Dom.get( "shared-all-own" ).addEventListener( "click" , () => this.setAll( "own" ) );
       Dom.get( "shared-copy-mine" ).addEventListener( "click" , () => this.copyMine() );
-      await Promise.all( [ this.load() , this.loadShared() ] );
+      Dom.show( Dom.get( "shared-copy-mine" ) , !inControl );
+      await Promise.all( inControl ? [ this.loadShared() ] : [ this.load() , this.loadShared() ] );
       return;
     }
+    if ( inControl ) return;
     await this.load();
   },
 
@@ -195,7 +202,7 @@ const ProviderKeys = {
   // changes too (which key they use, what is usable).
   async afterShared( reply ) {
     this.renderShared( reply.engines );
-    await this.load();
+    if ( this.me.scope !== "c" ) await this.load();
   },
 
   sharedRow( engine ) {

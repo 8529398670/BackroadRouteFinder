@@ -205,41 +205,49 @@ class KeysTest(unittest.TestCase):
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.path = Path(directory.name) / "app.db"
+        self.dir = Path(directory.name)
+        self.path = self.dir / "app.db"
         self.key = encryption.generate_key_hex()
         self.store = db.open_store(self.path, self.key, True)
 
+    def rotated(self, new_key: str) -> db.Store:
+        """A database under new_key, as a rotation leaves one: the sealed
+        fields follow the store's root."""
+        return db.open_store(self.dir / "rotated.db", new_key, True)
+
     def test_set_read_delete(self) -> None:
-        provider_keys.set_key(self.store, self.key, "tomtom", "abcdefgh12345678")
-        provider_keys.set_key(self.store, self.key, "here", "zzzzzzzzyyyy9999")
-        self.assertEqual(provider_keys.get_all(self.store, self.key), {"tomtom": "abcdefgh12345678", "here": "zzzzzzzzyyyy9999"})
+        provider_keys.set_key(self.store, "tomtom", "abcdefgh12345678")
+        provider_keys.set_key(self.store, "here", "zzzzzzzzyyyy9999")
+        self.assertEqual(provider_keys.get_all(self.store), {"tomtom": "abcdefgh12345678", "here": "zzzzzzzzyyyy9999"})
         record = self.store.get(db.BUCKET_META, provider_keys.META_KEY)
         self.assertNotIn("abcdefgh12345678", str(record))   # sealed on its own, too
         self.assertEqual(provider_keys.hint("abcdefgh12345678"), "…5678")
         self.assertTrue(provider_keys.delete_key(self.store, "tomtom"))
         self.assertFalse(provider_keys.delete_key(self.store, "tomtom"))
-        self.assertEqual(provider_keys.get_all(self.store, self.key), {"here": "zzzzzzzzyyyy9999"})
+        self.assertEqual(provider_keys.get_all(self.store), {"here": "zzzzzzzzyyyy9999"})
 
     def test_keys_survive_a_key_rotation(self) -> None:
-        provider_keys.set_key(self.store, self.key, "mapbox", "pk.abcdefghijklmnop")
+        provider_keys.set_key(self.store, "mapbox", "pk.abcdefghijklmnop")
         record = self.store.get(db.BUCKET_META, provider_keys.META_KEY)
         new_key = encryption.generate_key_hex()
         sealed.rekey_record(self.key, new_key)(db.BUCKET_META, record)
-        self.store.put(db.BUCKET_META, provider_keys.META_KEY, record)
-        self.assertEqual(provider_keys.get_all(self.store, new_key), {"mapbox": "pk.abcdefghijklmnop"})
+        rotated = self.rotated(new_key)
+        rotated.put(db.BUCKET_META, provider_keys.META_KEY, record)
+        self.assertEqual(provider_keys.get_all(rotated), {"mapbox": "pk.abcdefghijklmnop"})
 
     def test_own_keys_and_rotation(self) -> None:
         from app.models import users
 
         user = users.create_user(self.store, "Grace", "user")
-        self.assertTrue(provider_keys.set_user_key(self.store, self.key, user.id, "here", "mine12345678"))
-        self.assertEqual(provider_keys.get_user_keys(self.store, self.key, user.id), {"here": "mine12345678"})
+        self.assertTrue(provider_keys.set_user_key(self.store, user.id, "here", "mine12345678"))
+        self.assertEqual(provider_keys.get_user_keys(self.store, user.id), {"here": "mine12345678"})
         record = self.store.get(db.BUCKET_USERS, user.id)
         self.assertNotIn("mine12345678", str(record))
         new_key = encryption.generate_key_hex()
         sealed.rekey_record(self.key, new_key)(db.BUCKET_USERS, record)
-        self.store.put(db.BUCKET_USERS, user.id, record)
-        self.assertEqual(provider_keys.get_user_keys(self.store, new_key, user.id), {"here": "mine12345678"})
+        rotated = self.rotated(new_key)
+        rotated.put(db.BUCKET_USERS, user.id, record)
+        self.assertEqual(provider_keys.get_user_keys(rotated, user.id), {"here": "mine12345678"})
         self.assertTrue(provider_keys.delete_user_key(self.store, user.id, "here"))
         self.assertFalse(provider_keys.delete_user_key(self.store, user.id, "here"))
 

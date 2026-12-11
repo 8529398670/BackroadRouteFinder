@@ -1,4 +1,9 @@
-"""Saved routes: each person's own list, and sharing them. See app/models/saved_routes.py."""
+"""Saved routes: each person's own list, and sharing them. See app/models/saved_routes.py.
+
+A public link names its instance: /v/<iid>.<token>, the way a login link
+names its scope, because whoever opens it has no session to say which
+instance it is in. A link from before instances (/v/<token>) still opens in
+the instance the old database became."""
 from __future__ import annotations
 
 from typing import Annotated, ClassVar
@@ -9,6 +14,8 @@ from starlette.requests import Request
 
 from app.apidocs import PATH, PUBLIC, Reply, route
 from app.apidocs import Request as RequestType
+from app.core import instances, security
+from app.core.db import Store
 from app.core.security import actor_from
 from app.models import saved_routes, users
 from app.routes.helpers import DateTime, Page, Paged, Refused, cut_page, get_store
@@ -86,7 +93,12 @@ class SavedRoute(Reply):
     share: Annotated[ShareSettings | None, Meta(description="Who else may view it; only its owner is told.")] = None
 
 
-def _reply(route: saved_routes.SavedRoute, owner: bool = True) -> SavedRoute:
+def public_link_token(scope: str, token: str) -> str:
+    """What /v/ is followed by: the stored token, with the instance in front."""
+    return f"{scope}.{token}" if token and instances.valid_iid(scope) else token
+
+
+def _reply(route: saved_routes.SavedRoute, scope: str, owner: bool = True) -> SavedRoute:
     return SavedRoute(
         id=route.id,
         name=route.name,
@@ -97,7 +109,7 @@ def _reply(route: saved_routes.SavedRoute, owner: bool = True) -> SavedRoute:
         updated_at=route.updated_at,
         token=route.token,
         share=ShareSettings(users=route.share_users, public=bool(route.public_token),
-                            public_token=route.public_token) if owner else None,
+                            public_token=public_link_token(scope, route.public_token)) if owner else None,
     )
 
 
@@ -125,7 +137,8 @@ class SavedRoutesReply(Paged):
     description="The routes you saved, most recently changed first, a page at a time.",
 )
 def list_saved_routes(request: Request, body: Page) -> SavedRoutesReply:
-    rows = [_reply(route) for route in saved_routes.list_routes(get_store(request), _owner(request))]
+    store = get_store(request)
+    rows = [_reply(route, store.scope) for route in saved_routes.list_routes(store, _owner(request))]
     page = cut_page(rows, body)
     return SavedRoutesReply(routes=page.pop("rows"), **page)
 
@@ -159,7 +172,7 @@ def save_route(request: Request, body: SaveRoute) -> SavedRoute:
         )
     except saved_routes.TooMany as error:
         raise Refused(409, str(error)) from None
-    return _reply(made)
+    return _reply(made, get_store(request).scope)
 
 
 class RouteIDPath(RequestType):
@@ -173,7 +186,8 @@ class RouteIDPath(RequestType):
 )
 def get_saved_route(request: Request, body: RouteIDPath) -> SavedRoute:
     try:
-        return _reply(saved_routes.get(get_store(request), _owner(request), body.route_id))
+        store = get_store(request)
+        return _reply(saved_routes.get(store, _owner(request), body.route_id), store.scope)
     except saved_routes.NotFound as error:
         raise Refused(404, str(error)) from None
 
@@ -191,7 +205,8 @@ class RenameRoute(RequestType):
 )
 def rename_saved_route(request: Request, body: RenameRoute) -> SavedRoute:
     try:
-        return _reply(saved_routes.rename(get_store(request), _owner(request), body.route_id, body.name, body.expect))
+        store = get_store(request)
+        return _reply(saved_routes.rename(store, _owner(request), body.route_id, body.name, body.expect), store.scope)
     except saved_routes.NotFound as error:
         raise Refused(404, str(error)) from None
     except saved_routes.RenameConflict as conflict:
@@ -226,7 +241,8 @@ def delete_saved_route(request: Request, body: RouteIDAction) -> OkReply:
 )
 def restore_saved_route(request: Request, body: RouteIDAction) -> SavedRoute:
     try:
-        return _reply(saved_routes.restore(get_store(request), _owner(request), body.route_id))
+        store = get_store(request)
+        return _reply(saved_routes.restore(store, _owner(request), body.route_id), store.scope)
     except saved_routes.NotFound as error:
         raise Refused(404, str(error)) from None
 
@@ -295,7 +311,7 @@ def share_saved_route(request: Request, body: ShareRoute) -> SavedRoute:
                 raise Refused(400, "a public link needs the route as planned (trip)")
             trip = msgspec.to_builtins(body.trip) if body.trip is not None else None
             saved_routes.set_public(store, owner, body.route_id, public, trip)
-        return _reply(saved_routes.set_share(store, owner, body.route_id, people))
+        return _reply(saved_routes.set_share(store, owner, body.route_id, people), store.scope)
     except saved_routes.NotFound as error:
         raise Refused(404, str(error)) from None
 
@@ -330,7 +346,7 @@ class SharedRoutesReply(Paged):
 def list_shared_routes(request: Request, body: Page) -> SharedRoutesReply:
     store = get_store(request)
     me = _owner(request)
-    rows = [SharedRoute(route=_reply(route, owner=False), owner_name=_owner_name(store, route.owner_id), mine=False)
+    rows = [SharedRoute(route=_reply(route, store.scope, owner=False), owner_name=_owner_name(store, route.owner_id), mine=False)
             for route in saved_routes.shared_with(store, me)]
     page = cut_page(rows, body)
     return SharedRoutesReply(routes=page.pop("rows"), **page)
@@ -338,6 +354,23 @@ def list_shared_routes(request: Request, body: Page) -> SharedRoutesReply:
 
 class TokenPath(RequestType):
     token: Annotated[str, PATH, Meta(max_length=64, description="The token from the route's link, /r/<token>.")]
+
+
+class PublicTokenPath(RequestType):
+    token: Annotated[str, PATH, Meta(max_length=80, description="What follows /v/ in the route's public link: <instance>.<token>.")]
+
+
+def _public_store(request: Request, token: str) -> tuple[Store, str]:
+    """The database a public link's token names, bound to the request, and the
+    token itself. An unknown, archived or offline instance, or control, is
+    the same 404 as a wrong token."""
+    scope, _, raw = token.rpartition(".")
+    if scope == instances.CONTROL_SCOPE or (scope and not instances.valid_iid(scope)):
+        raise Refused(404, "no such route, or its public link is off")
+    try:
+        return security.bind_scope(request, scope), raw
+    except instances.InstanceError:
+        raise Refused(404, "no such route, or its public link is off") from None
 
 
 @route(
@@ -354,7 +387,7 @@ def get_shared_route(request: Request, body: TokenPath) -> SharedRoute:
     except saved_routes.NotFound as error:
         raise Refused(404, str(error)) from None
     mine = route.owner_id == me
-    return SharedRoute(route=_reply(route, owner=mine), owner_name=_owner_name(store, route.owner_id), mine=mine)
+    return SharedRoute(route=_reply(route, store.scope, owner=mine), owner_name=_owner_name(store, route.owner_id), mine=mine)
 
 
 # --- public links (no sign-in) ------------------------------------------------------
@@ -373,10 +406,10 @@ class PublicRoute(Reply):
                 "and the route as planned when it was shared. Nothing else about it (no options), and nothing is planned. "
                 "A link that was turned off, or a deleted route, answers 404.",
 )
-def get_public_route(request: Request, body: TokenPath) -> PublicRoute:
-    store = get_store(request)
+def get_public_route(request: Request, body: PublicTokenPath) -> PublicRoute:
+    store, token = _public_store(request, body.token)
     try:
-        route = saved_routes.find_public(store, body.token)
+        route = saved_routes.find_public(store, token)
     except saved_routes.NotFound as error:
         raise Refused(404, str(error)) from None
     return PublicRoute(name=route.name, owner_name=_owner_name(store, route.owner_id),

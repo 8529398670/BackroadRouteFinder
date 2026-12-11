@@ -253,6 +253,18 @@ logs:
   ui_clicks: true                  # log every click; screen changes, submits and errors always are
   echo: true                       # print a one-line summary of each request to stdout
 
+# Instances: one server hosting several closed worlds of the same app, each
+# with its own accounts, data and files, none aware of the others. The owner
+# manages them on the Instances screen. These are the defaults every instance
+# gets; the owner can set each one's own limits there. 0 means no limit.
+instances:
+  owner_two_factor_required: true  # [live] the owner needs 2FA before a second instance or a control key
+  purge_after_days: 30             # [live] an archived instance can be restored this long, then it is deleted
+  max_open: 64                     # [restart] instance databases held open at once
+  default_max_accounts: 0          # [live]
+  default_storage_bytes: 0         # [live]
+  default_requests_per_minute: 0   # [live]
+
 
 
 
@@ -332,6 +344,23 @@ routing:
   # whose extracts add up to more than this many MB are not built. 0 never
   # builds one. 0-100000. [live]
   join_max_mb: 3000
+
+  # Map tiles from this server, an option each person can pick instead of
+  # the public map servers (OpenStreetMap's and OpenFreeMap's). When on, and
+  # the pmtiles command is installed (https://github.com/protomaps/go-pmtiles),
+  # each downloaded area gets its tiles cut from Protomaps' planet build after
+  # its map is built, plus the zoomed-out world and the map's fonts once. Off
+  # builds none (tiles already built are still served). [live]
+  tiles_enabled: true
+
+  # Which Protomaps planet build to cut tiles from: latest (the newest daily
+  # build), or one build's https:// address ending in .pmtiles. [live]
+  tiles_planet: "latest"
+
+  # The deepest zoom cut for each area, 8-15. Protomaps' tiles go to 15 and
+  # the map draws deeper from those; each step adds about four times the
+  # tiles of the one before (Ohio at 15 is about 480 MB). [live]
+  tiles_max_zoom: 15
 
   # How far a clicked or searched point may be from a road and still be
   # used, in metres. 50-20000. [live]

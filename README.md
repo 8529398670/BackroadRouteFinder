@@ -28,7 +28,7 @@ scripts/run.sh manage fetch-osm --state ohio --state indiana
 scripts/run.sh manage build-graph --state ohio --state indiana   # writes mapdata/indiana_ohio.graph/
 ```
 
-Everything lives in `~/.config/backroad-route-finder/mapdata/`, outside `storage/`, so backups leave it out. Each map has `<name>.json` beside it naming the areas it holds. At start, a downloaded area with no map of its own (one built only into a joined map) is built on its own in the background.
+Everything lives in `~/.config/backroad-route-finder/mapdata/`, beside `control.db` and `instances/` and outside every instance, so backups leave it out and every instance plans on the same maps. Each map has `<name>.json` beside it naming the areas it holds. At start, a downloaded area with no map of its own (one built only into a joined map) is built on its own in the background.
 
 ### Maps stay on disk
 
@@ -50,7 +50,7 @@ Settings are in `config/config.yaml` under `routing:` (region, default penalty, 
 
 Beside its own router, the planner can ask other engines (the **Sources** card): Valhalla and OSRM (free public servers, no key), and OpenRouteService, GraphHopper, TomTom, HERE, Mapbox and Google (API keys). Each is asked for its own "avoid main roads" route and its alternatives; every route is then laid on our map and scored the same way (time, plus main-road minutes × the penalty), so **Use the best route** picks the winner whoever planned it, and **Show every route** lists them all, best first.
 
-- **API keys:** everyone has a **Settings** screen whose first card, *Routing engines and API keys*, holds their own keys. The owner also has *Shared keys for everyone*, and chooses per engine whether users may use the shared key or must bring their own (one click sets it for every engine). Someone's own key always wins over the shared one. Keys are stored encrypted in the database (never in config.yaml), re-sealed on key rotation, and never shown again; each row has a **Test** button.
+- **API keys:** everyone has a **Settings** screen whose first card, *Routing engines and API keys*, holds their own keys. The owner also has *Shared keys for everyone* (in every instance, and in control), and chooses per engine whether users may use the shared key or must bring their own (one click sets it for every engine); the shared keys live in config.yaml's `provider_keys` and the policy in `control.db`, so both are the whole server's. Someone's own key always wins over the shared one. Own keys are stored encrypted in their instance's database under that instance's own key, re-sealed on key rotation, and never shown again; each row has a **Test** button.
 - **Addresses** (free and self-hosted engines) and the timeout: `providers:` in `config/config.yaml`.
 - Answers are cached for 15 minutes, so moving the slider does not spend a free tier's quota.
 - Code: `app/routing/providers/` (one module per engine), `app/routing/match.py` (lays a route on our map), `app/routing/sources.py` (asks them all and combines).
