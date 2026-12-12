@@ -1030,3 +1030,10 @@ html.nav-full-page, html.nav-full-page body { overflow: hidden; }
 }
 
 #live-panel.nav-full .nav-map, #live-panel:fullscreen .nav-map { height: calc(100dvh - 19rem); min-height: 240px; }
+
+/* Opened through a view link: app.js marks <html> data-viewing. The cards
+   about how this account signs in carry data-sign-in and go, since the server
+   refuses every one of them with 403 while the browser is only viewing. */
+[data-viewing] [data-sign-in] {
+  display: none !important;
+}

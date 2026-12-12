@@ -157,3 +157,58 @@ class PublicLinkTest(SharingCase):
         token = self.share({"public": True, "trip": TRIP})[1]["share"]["public_token"]
         saved_routes.delete(self.store, self.owner.id, self.route.id)
         self.assertEqual(self.public(token)[0], 404)
+
+
+class PlanByLinkTest(SharingCase):
+    """GET /api/shared-routes/{token}/plan: how a viewer opens and navigates a
+    saved route without planning routes of their own."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        from unittest import mock
+
+        from app.routes import planner as planner_routes
+        from app.routes import saved_routes as saved_route_routes
+
+        self.planned: list = []
+
+        def fake_plan(request, body):
+            self.planned.append(body)
+            return planner_routes.PlanRouteReply(routes=[], problems=[], snapped=[], shape=[], ring=[], ring_sectors=[],
+                                                 road_rules={}, road_factors={}, milliseconds=0)
+
+        patcher = mock.patch.object(saved_route_routes, "plan_trip", fake_plan)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.viewer = users.create_user(self.store, "Watcher", users.ROLE_VIEWER)
+        self.viewer_cookie = self.session(self.viewer.id)
+
+    def plan(self, cookie: str) -> int:
+        return self.call("GET", f"/api/shared-routes/{self.route.token}/plan", cookie=cookie)[0]
+
+    def test_its_owner_and_a_viewer_it_is_shared_with_may_plan_it(self) -> None:
+        self.assertEqual(self.plan(self.owner_cookie), 200)
+        body = self.planned[-1]
+        self.assertEqual([(point.lat, point.lon) for point in body.waypoints], [(40.0, -83.0), (40.2, -83.2)])
+        self.assertEqual((body.sources, body.compare_fastest, body.off_map), (["ours"], False, "engines"))
+        self.assertEqual(self.plan(self.viewer_cookie), 404)
+        self.share({"users": [self.viewer.id]})
+        self.assertEqual(self.plan(self.viewer_cookie), 200)
+
+    def test_a_viewer_still_may_not_plan_routes_of_their_own(self) -> None:
+        status, _ = self.call("POST", "/api/route", cookie=self.viewer_cookie,
+                              body={"waypoints": POINTS, "csrf_token": self.csrf(self.viewer_cookie)})
+        self.assertEqual(status, 403)
+
+    def test_the_body_follows_the_saved_options(self) -> None:
+        from app.routes.saved_routes import plan_body
+
+        loop = {"center_lat": 40.0, "center_lon": -83.0, "radius": 10, "unit": "mi", "start": "stop", "direction": "cw"}
+        route = saved_routes.SavedRoute(id=1, owner_id=1, name="x", waypoints=POINTS, created_at="", updated_at="", summary={},
+                                        options={"backroads": False, "penalty": 5, "sources": ["ours", "nokey"], "loop": loop})
+        body = plan_body(route, lambda engine: False)
+        self.assertEqual((body["penalty"], body["sources"], body["loop"], body["waypoints"]), (1, ["ours"], loop, [{"lat": 40.2, "lon": -83.2}]))
+        route.options = {"lock": {"middle": POINTS, "keep": {"coords": []}}, "loop": loop}
+        body = plan_body(route, lambda engine: True)
+        self.assertNotIn("loop", body)
+        self.assertEqual(body["keep"], {"coords": []})

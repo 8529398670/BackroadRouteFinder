@@ -6,7 +6,7 @@ instance it is in. A link from before instances (/v/<token>) still opens in
 the instance the old database became."""
 from __future__ import annotations
 
-from typing import Annotated, ClassVar
+from typing import Annotated, Any, Callable, ClassVar
 
 import msgspec
 from msgspec import Meta
@@ -19,6 +19,7 @@ from app.core.db import Store
 from app.core.security import actor_from
 from app.models import saved_routes, users
 from app.routes.helpers import DateTime, Page, Paged, Refused, cut_page, get_store
+from app.routes.planner import PlanRoute, PlanRouteReply, access_of, plan as plan_trip
 from app.routes.planner import MAX_POINTS, MAX_SHAPE, MAX_WAYPOINTS, OURS, Alternatives, Keep, Point, ShapePoint, Combine, Follow, LegacySecondary, LegacyUnpaved, LoopSpec, Penalty, RoadFactors, RoadRules, Run, Source, Step
 from app.routing import costs
 
@@ -388,6 +389,69 @@ def get_shared_route(request: Request, body: TokenPath) -> SharedRoute:
         raise Refused(404, str(error)) from None
     mine = route.owner_id == me
     return SharedRoute(route=_reply(route, store.scope, owner=mine), owner_name=_owner_name(store, route.owner_id), mine=mine)
+
+
+def plan_body(route: saved_routes.SavedRoute, usable: Callable[[str], bool]) -> dict[str, Any]:
+    """A saved route as POST /api/route takes it, the way the planner opens it
+    (Planner.bodyFor in planner.js): its points and options, its sources that
+    this person may use (else our own router), and the other engines when a
+    point is off our map."""
+    options = route.options or {}
+    backroads = options.get("backroads", True) is not False
+    picked = [source for source in (options.get("sources") or [OURS]) if source == OURS or usable(source)] or [OURS]
+    body: dict[str, Any] = {
+        "waypoints": [{"lat": point["lat"], "lon": point["lon"]} for point in route.waypoints],
+        "penalty": options.get("penalty", 8.0) if backroads else 1,
+        "road_rules": options.get("road_rules") or {},
+        "road_factors": options.get("road_factors"),
+        "compare_fastest": False,
+        "sources": picked,
+        "alternatives": options.get("alternatives") or 1,
+        "off_map": "engines",
+    }
+    for legacy in ("secondary_is_main", "allow_unpaved"):
+        if options.get(legacy) is not None:
+            body[legacy] = options[legacy]
+    loop = options.get("loop")
+    if loop:
+        body["loop"] = loop
+        stop = route.waypoints[1] if loop.get("start") == "stop" and len(route.waypoints) > 1 else None
+        body["waypoints"] = [{"lat": stop["lat"], "lon": stop["lon"]}] if stop else []
+    if options.get("shape"):
+        body["shape"] = [{"lat": point["lat"], "lon": point["lon"], "leg": point["leg"]} for point in options["shape"]]
+    lock = options.get("lock")
+    if lock:
+        body["waypoints"] = [{"lat": point["lat"], "lon": point["lon"]} for point in lock["middle"]]
+        body["keep"] = lock["keep"]
+        body.pop("loop", None)
+    if options.get("follow"):
+        body["follow"] = options["follow"]
+        for gone in ("loop", "shape", "keep"):
+            body.pop(gone, None)
+    return body
+
+
+@route(
+    "GET /api/shared-routes/{token}/plan", summary="Plan a route by its link",
+    tag="Saved routes", errors=(400, 404, 503),
+    description="Plans the route behind a link again, from its own points and options, exactly as opening it in "
+                "the planner does, and answers what POST /api/route would. For anyone who may open the link (its "
+                "owner, or someone it was shared with by name), viewers and view links included: it is how they "
+                "open and navigate a saved route, since they may not plan routes of their own. "
+                "A route not shared with you answers 404, the same as no route.",
+)
+def plan_shared_route(request: Request, body: TokenPath) -> PlanRouteReply:
+    store = get_store(request)
+    try:
+        found = saved_routes.find_by_token(store, body.token, _owner(request))
+    except saved_routes.NotFound as error:
+        raise Refused(404, str(error)) from None
+    access = access_of(request)
+    try:
+        trip = msgspec.convert(plan_body(found, access.usable), PlanRoute)
+    except msgspec.ValidationError as error:
+        raise Refused(400, f"this saved route can no longer be planned: {error}") from None
+    return plan_trip(request, trip)
 
 
 # --- public links (no sign-in) ------------------------------------------------------

@@ -324,7 +324,9 @@ const SavedRoutes = {
   row( route ) {
     const tbody = Dom.get( "routes-table" ).querySelector( "tbody" );
     let name = route.name;
-    const nameCell = Dom.editable( route.name , {
+    // A viewer (or a view link) sees the name, not a field to rename it in.
+    const viewOnly = Boolean( App.currentUser && App.currentUser.role === "viewer" );
+    const nameCell = viewOnly ? Dom.el( "span" , { text: route.name } ) : Dom.editable( route.name , {
       label: I18n.get( "routes.name_label" ),
       maxLength: 80,
       save: async ( value ) => {

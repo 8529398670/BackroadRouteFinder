@@ -360,6 +360,12 @@ def access_of(request: Request) -> sources.Access:
     "no road within routing.max_snap_m is refused with its index.",
 )
 def plan_route(request: Request, body: PlanRoute) -> PlanRouteReply:
+    return plan(request, body)
+
+
+def plan(request: Request, body: PlanRoute) -> PlanRouteReply:
+    """POST /api/route's work, also used to plan a saved route again by its
+    link (GET /api/shared-routes/{token}/plan in saved_routes.py)."""
     cfg = get_config(request)
     options = costs.Options(penalty=body.penalty, rules=rules_of(request, body.road_rules, body.secondary_is_main, body.allow_unpaved),
                             factors=factors_of(request, body.road_factors))

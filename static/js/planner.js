@@ -735,7 +735,7 @@ const Planner = {
   async rememberPlaces( places ) {
     const named = places.filter( ( place ) => place && place.label ).slice( 0 , 10 )
       .map( ( place ) => ( { name: place.label.slice( 0 , 200 ) , lat: place.lat , lon: place.lon } ) );
-    if ( !named.length ) return;
+    if ( !named.length || this.viewOnly() ) return;
     try {
       this.places = ( await Api.post( "/api/planner/places" , { places: named } ) ).places;
     } catch ( error ) {
@@ -831,7 +831,7 @@ const Planner = {
       ...this.recentRows( index , menu , this.places ),
       Dom.el( "button" , {
         class: "list-group-item list-group-item-action small text-danger",
-        attrs: { type: "button" },
+        attrs: { type: "button" , "data-write": "" },
         children: [
           Dom.el( "i" , { class: "bi bi-trash me-2" , attrs: { "aria-hidden": "true" } } ),
           Dom.el( "span" , { text: I18n.get( "plan.recent_clear" ) } ),
@@ -1143,10 +1143,18 @@ const Planner = {
     Dom.show( note , lines.length > 0 );
   },
 
+  // A viewer, or a browser opened through a view link (app.js sets
+  // data-view-only for both): the account is read-only, so the map switches
+  // change only this page and recent places are not kept.
+  viewOnly() {
+    return document.documentElement.hasAttribute( "data-view-only" );
+  },
+
   // Not part of a plan's options (undo leaves it alone): saved at once.
   async setMapLabels( labels ) {
     this.mapLabels = labels;
     Basemap.set( labels );
+    if ( this.viewOnly() ) return;
     try {
       await Api.post( "/api/planner/map-labels" , { map_labels: labels } );
     } catch ( error ) {
@@ -1167,6 +1175,10 @@ const Planner = {
   async setMapSource( source ) {
     this.mapSource = source;
     Basemap.setSource( source );
+    if ( this.viewOnly() ) {
+      this.renderMapSource();
+      return;
+    }
     try {
       await Api.post( "/api/planner/map-source" , { map_source: source } );
     } catch ( error ) {
@@ -1246,9 +1258,23 @@ const Planner = {
       if ( fit ) RouteMap.fitTo( [] , this.points() );
       return;
     }
+    // A viewer (or a view link) plans nothing of their own: a saved route
+    // opened unchanged is planned again by its link (GET
+    // /api/shared-routes/{token}/plan), anything else is refused here.
+    const viewToken = this.viewOnly() && this.link ? this.link.token : null;
+    if ( this.viewOnly() && !viewToken ) {
+      this.showBusy( null );
+      this.result = null;
+      this.pendingNavigate = false;
+      RouteMap.clearRoutes();
+      Dom.show( Dom.get( "plan-result" ) , false );
+      Dom.show( Dom.get( "plan-actions" ) , false );
+      Dom.toast( I18n.get( "plan.view_only_no_planning" ) , "error" );
+      return;
+    }
     const options = this.options;
     const sources = this.usableSources();
-    if ( sources.length === 0 ) {
+    if ( sources.length === 0 && !viewToken ) {
       this.showBusy( null );
       this.result = null;
       RouteMap.clearRoutes();
@@ -1299,7 +1325,9 @@ const Planner = {
     this.showBusy( "updating" );
     let result;
     try {
-      result = await Api.post( "/api/route" , body );
+      result = viewToken
+        ? await Api.request( "/api/shared-routes/" + encodeURIComponent( viewToken ) + "/plan" )
+        : await Api.post( "/api/route" , body );
     } catch ( error ) {
       if ( turn !== this.turn ) return;
       summary.classList.remove( "opacity-50" );

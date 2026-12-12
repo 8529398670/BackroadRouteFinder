@@ -362,3 +362,157 @@ def import_places(store: Store, user_id: int, places: list[dict[str, Any]]) -> i
 
     store.update_value(BUCKET_USERS, user_id, mutate)
     return max(0, added)
+
+
+# --- copy and mirror (app/models/user_data.py, app/models/mirrors.py) ---------
+#
+# What a person keeps here, for "Duplicate a person", "Import data from
+# someone" and mirrors:
+# - saved routes: copied and mirrored. A copy is the new account's own route:
+#   it gets its own link token, is shared with nobody and has no public link,
+#   since who sees a route is its owner's choice. A mirror keeps the points,
+#   options, summary, name and soft delete in step, and leaves each side's
+#   link, share list and public link alone.
+# - planner defaults and recent places (on the user record): copied only when
+#   the target has none of its own, like themes and shortcuts; not mirrored.
+# - routes other people shared with the person: theirs, not copied.
+# - routing engine API keys (provider_keys.py): a credential, never copied.
+
+from app.core.db import Transaction  # noqa: E402
+from app.models.mirrors import MirrorFields, MirrorSync  # noqa: E402
+from app.models.user_data import (  # noqa: E402
+    CLASH_SKIP,
+    SETTINGS_NOT_MIRRORED,
+    CopyOptions,
+    IDMap,
+    PartReport,
+    name_key,
+    register_user_data,
+    register_user_data_not_copied,
+    suffixed_name,
+)
+from app.models.users import User  # noqa: E402
+
+# A route's own fields: each account keeps its own, so a copy or a mirror
+# never takes them from the other side, and a change to them is not a change
+# to mirror.
+_OWN_FIELDS = ("token", "share", "public")
+
+
+def _content(key: Any, record: Record) -> Record:
+    """A route as copies and mirrors see it: its id, and none of its own fields."""
+    body = {name: value for name, value in record.items() if name not in _OWN_FIELDS}
+    body["id"] = int(key)
+    return body
+
+
+def copy_routes(tx: Transaction, from_user: User, to_user: User, ids: IDMap, options: CopyOptions) -> PartReport:
+    """Copies from_user's saved routes (not deleted ones) to to_user, each a new
+    route with its own token, unshared, with no public link. A name to_user
+    already has follows the clash rule (merge is suffix: a route has no items
+    to merge). Routes past MAX_PER_USER are skipped."""
+    report = PartReport()
+    theirs: list[tuple[Any, Record]] = []
+    taken: set[str] = set()
+    count = 0
+    for key, record in tx.all(BUCKET_SAVED_ROUTES):
+        if record.get("deleted_at") is not None:
+            continue
+        if record.get("owner_id") == from_user.id:
+            theirs.append((key, record))
+        elif record.get("owner_id") == to_user.id:
+            taken.add(name_key(str(record.get("name", ""))))
+            count += 1
+    existing = set(taken)
+    now = to_iso(utc_now())
+    for key, record in theirs:
+        name = str(record.get("name", ""))
+        if name_key(name) in existing:
+            report.clash(name)
+            if options.on_name_clash == CLASH_SKIP:
+                report.skipped += 1
+                continue
+            name = options.suffixed_name(name, NAME_MAX, lambda candidate: name_key(candidate) in taken)
+        if count >= MAX_PER_USER:
+            report.skipped += 1
+            continue
+        taken.add(name_key(name))
+        made = _content(key, record)
+        made.pop("id")
+        made.update({"owner_id": to_user.id, "name": name, "updated_at": now, "token": url_token(TOKEN_BYTES), "share": {"users": []}})
+        new_id = tx.next_sequence(BUCKET_SAVED_ROUTES)
+        tx.put(BUCKET_SAVED_ROUTES, new_id, made)
+        ids.set("saved_routes", key, new_id)
+        report.copied += 1
+        count += 1
+    return report
+
+
+class SavedRoutesMirror:
+    """Keeps saved routes in step. The engine compares what _content shows,
+    so a change to a side's link, share list or public link is not mirrored,
+    and write keeps the target's own."""
+
+    def fields(self) -> MirrorFields:
+        def rename(name: str, source_name: str, taken) -> str:
+            return suffixed_name(name, "", source_name, lambda text: len(text) <= NAME_MAX, taken)
+
+        return MirrorFields(user_field="owner_id", name_field="name", rename=rename)
+
+    def list(self, tx: Transaction, user: User) -> dict[str, Record]:
+        return {str(key): _content(key, record) for key, record in tx.all(BUCKET_SAVED_ROUTES) if record.get("owner_id") == user.id}
+
+    def write(self, tx: Transaction, user: User, record_id: str, record: Record, sync: MirrorSync) -> tuple[str, Record]:
+        key = int(record_id) if record_id else tx.next_sequence(BUCKET_SAVED_ROUTES)
+        current = tx.get(BUCKET_SAVED_ROUTES, key) if record_id else None
+        stored = {name: value for name, value in record.items() if name not in _OWN_FIELDS and name != "id"}
+        stored["owner_id"] = user.id
+        if current is not None:
+            for name in _OWN_FIELDS:
+                if name in current:
+                    stored[name] = current[name]
+        else:
+            stored["token"] = url_token(TOKEN_BYTES)
+            stored["share"] = {"users": []}
+        tx.put(BUCKET_SAVED_ROUTES, key, stored)
+        return str(key), _content(key, stored)
+
+    def delete(self, tx: Transaction, user: User, record: Record, sync: MirrorSync) -> None:
+        tx.delete(BUCKET_SAVED_ROUTES, int(record["id"]))
+
+
+def copy_planner(tx: Transaction, from_user: User, to_user: User, ids: IDMap, options: CopyOptions) -> PartReport:
+    """Gives to_user from_user's planner defaults and recent places, each only
+    when to_user has none of their own. Counted as one for the defaults and
+    one per place."""
+    report = PartReport()
+    source = tx.get(BUCKET_USERS, from_user.id) or {}
+    target = tx.get(BUCKET_USERS, to_user.id)
+    if target is None:
+        return report
+    changed = False
+    if source.get("planner"):
+        if target.get("planner"):
+            report.skipped += 1
+        else:
+            target["planner"] = dict(source["planner"])
+            report.copied += 1
+            changed = True
+    places = list(source.get("recent_places") or [])
+    if places:
+        if target.get("recent_places"):
+            report.skipped += len(places)
+        else:
+            target["recent_places"] = [dict(place) for place in places]
+            report.copied += len(places)
+            changed = True
+    if changed:
+        tx.put(BUCKET_USERS, to_user.id, target)
+    return report
+
+
+register_user_data("saved_routes", copy_routes, mirror=SavedRoutesMirror())
+register_user_data("planner", copy_planner, not_mirrored=SETTINGS_NOT_MIRRORED)
+register_user_data_not_copied(
+    "routes_shared_with_them", "other people's routes, shared with this person by name: their owners share them again"
+)
