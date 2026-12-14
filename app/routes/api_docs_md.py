@@ -14,38 +14,38 @@ from starlette.responses import Response
 
 from app.apidocs import route
 from app.core import assets
-from app.core.config import Config, repo_file
+from app.core.config import Config , repo_file
 from app.routes.helpers import not_found
 
 
 @cache
-def _read(path: Path) -> bytes | None:
+def _read( path: Path ) -> bytes | None:
     try:
         return path.read_bytes()
     except FileNotFoundError:
         return None
 
 
-def _markdown(path: Path) -> Response:
-    body = _read(path)
+def _markdown( path: Path ) -> Response:
+    body = _read( path )
     if not body:
-        return not_found("not found")
-    return Response(body, media_type="text/markdown; charset=utf-8")
+        return not_found( "not found" )
+    return Response( body , media_type="text/markdown; charset=utf-8" )
 
 
 @route(
-    "GET /api/api.md", summary="The API reference as Markdown tables for people",
-    tag="Monitoring", feature="openapi", errors=(404,), reply_type="text/markdown",
-    mcp_http="The API reference itself, for people; GET /api/api.json is the same as JSON.",
+    "GET /api/api.md" , summary="The API reference as Markdown tables for people" ,
+    tag="Monitoring" , feature="openapi" , errors=( 404 , ) , reply_type="text/markdown" ,
+    mcp_http="The API reference itself, for people; GET /api/api.json is the same as JSON." ,
 )
-async def get_api_doc(request: Request) -> Response:
-    return _markdown(assets.API_DOC)
+async def get_api_doc( request: Request ) -> Response:
+    return _markdown( assets.API_DOC )
 
 
-def api_doc_url(cfg: Config) -> str:
+def api_doc_url( cfg: Config ) -> str:
     """Where the readable API reference is read: config/api.md in app.repo
     when that is set, so the repository's site renders it, else this
     server's own page."""
-    return repo_file(cfg, "config/api.md") or "/docs/api"
+    return repo_file( cfg , "config/api.md" ) or "/docs/api"
 
 

@@ -411,22 +411,27 @@ def copy_routes(tx: Transaction, from_user: User, to_user: User, ids: IDMap, opt
     route with its own token, unshared, with no public link. A name to_user
     already has follows the clash rule (merge is suffix: a route has no items
     to merge). Routes past MAX_PER_USER are skipped."""
+    theirs = [(key, _content(key, record)) for key, record in tx.all(BUCKET_SAVED_ROUTES)
+              if record.get("deleted_at") is None and record.get("owner_id") == from_user.id]
+    return _add_routes(tx, to_user, theirs, ids, options, keep_times=False)
+
+
+def _add_routes(tx: Transaction, to_user: User, theirs: list[tuple[Any, Record]], ids: IDMap, options: CopyOptions, keep_times: bool) -> PartReport:
+    """Each of theirs (old id, content without link, share list and public
+    link) made a new route of to_user's, with its own token, unshared: from an
+    account here (a copy) or read from a transfer bundle. keep_times keeps
+    the content's updated_at instead of now."""
     report = PartReport()
-    theirs: list[tuple[Any, Record]] = []
     taken: set[str] = set()
     count = 0
-    for key, record in tx.all(BUCKET_SAVED_ROUTES):
-        if record.get("deleted_at") is not None:
-            continue
-        if record.get("owner_id") == from_user.id:
-            theirs.append((key, record))
-        elif record.get("owner_id") == to_user.id:
+    for _, record in tx.all(BUCKET_SAVED_ROUTES):
+        if record.get("owner_id") == to_user.id and record.get("deleted_at") is None:
             taken.add(name_key(str(record.get("name", ""))))
             count += 1
     existing = set(taken)
     now = to_iso(utc_now())
-    for key, record in theirs:
-        name = str(record.get("name", ""))
+    for key, content in theirs:
+        name = str(content.get("name", ""))
         if name_key(name) in existing:
             report.clash(name)
             if options.on_name_clash == CLASH_SKIP:
@@ -437,9 +442,11 @@ def copy_routes(tx: Transaction, from_user: User, to_user: User, ids: IDMap, opt
             report.skipped += 1
             continue
         taken.add(name_key(name))
-        made = _content(key, record)
-        made.pop("id")
-        made.update({"owner_id": to_user.id, "name": name, "updated_at": now, "token": url_token(TOKEN_BYTES), "share": {"users": []}})
+        made = dict(content)
+        made.pop("id", None)
+        made.update({"owner_id": to_user.id, "name": name, "token": url_token(TOKEN_BYTES), "share": {"users": []}})
+        if not (keep_times and made.get("updated_at")):
+            made["updated_at"] = now
         new_id = tx.next_sequence(BUCKET_SAVED_ROUTES)
         tx.put(BUCKET_SAVED_ROUTES, new_id, made)
         ids.set("saved_routes", key, new_id)
@@ -511,8 +518,184 @@ def copy_planner(tx: Transaction, from_user: User, to_user: User, ids: IDMap, op
     return report
 
 
-register_user_data("saved_routes", copy_routes, mirror=SavedRoutesMirror())
-register_user_data("planner", copy_planner, not_mirrored=SETTINGS_NOT_MIRRORED)
+# --- moving an account to another instance (app/models/transfer.py) ----------
+#
+# The house rule for what goes with the account:
+# - saved routes the account owns and nobody else can see (shared with no one
+#   by name, no public link) MOVE: exported, imported as the target's own, and
+#   removed at the source (left_routes) when the account is deleted after the
+#   move.
+# - saved routes it owns and shares (by name or by a public link) are COPIED:
+#   exported and imported like the rest, but the original stays at the source
+#   for the people it is shared with, as an account delete always left it
+#   (its owner shows as a missing person).
+# - routes others own and shared with it stay behind (not exported at all).
+# A moved or copied route arrives with its own link, unshared, with no public
+# link: who sees a route is its owner's choice, on the new instance.
+# - planner defaults and recent places are on the account's record, which the
+#   delete removes: they move with nothing to clean up (no left).
+
+
+def _is_shared(record: Record) -> bool:
+    """Seen by someone besides its owner: named people, or a public link."""
+    return bool((record.get("share") or {}).get("users")) or bool((record.get("public") or {}).get("token"))
+
+
+def export_routes(tx: Transaction, user: User, out: Any) -> None:
+    """One line per saved route of the account's that is not deleted: its
+    content (id included) without link, share list and public link."""
+    for key, record in tx.all(BUCKET_SAVED_ROUTES):
+        if record.get("owner_id") == user.id and record.get("deleted_at") is None:
+            out.write(_content(key, record))
+
+
+def _bad(why: str) -> Exception:
+    from app.models.transfer import BadBundleError
+
+    return BadBundleError(f"saved_routes: {why}")
+
+
+def _checked_route(line: dict[str, Any]) -> Record:
+    """A route line as the save route's own write path takes it: the same
+    types and limits, a route saved before road rules given the rules its
+    toggles meant. BadBundleError for anything else."""
+    import msgspec
+
+    from app.routes.saved_routes import RouteOptions, RouteSummary, SaveRoute
+    from app.routing import costs
+
+    old_id = line.get("id")
+    if not isinstance(old_id, (int, str)) or isinstance(old_id, bool):
+        raise _bad("a route has no id")
+    options = line.get("options")
+    if not isinstance(options, dict):
+        raise _bad("a route's options are not an object")
+    known = {name: value for name, value in options.items() if name in RouteOptions.__struct_fields__}
+    try:
+        known["road_rules"] = costs.rules_from_legacy(options)
+        body = msgspec.convert({"name": line.get("name"), "waypoints": line.get("waypoints"), "options": known, "summary": line.get("summary")}, SaveRoute)
+    except (msgspec.ValidationError, ValueError, TypeError, KeyError, AttributeError) as fault:
+        raise _bad(f"route {old_id}: {fault}") from None
+    if body.options.loop is None and len(body.waypoints) < 2:
+        raise _bad(f"route {old_id}: needs 2 or more points")
+    stored = msgspec.to_builtins(body.options)
+    stored["road_rules"] = costs.rules_from_legacy(stored)
+    stored.pop("secondary_is_main", None)
+    stored.pop("allow_unpaved", None)
+    made: Record = {
+        "id": old_id,
+        "name": body.name,
+        "waypoints": [{"lat": p.lat, "lon": p.lon, "label": p.label} for p in body.waypoints],
+        "options": stored,
+        "summary": {name: getattr(body.summary, name) for name in RouteSummary.__struct_fields__},
+    }
+    for stamp in ("created_at", "updated_at"):
+        value = line.get(stamp)
+        if value is None or value == "":
+            continue
+        try:
+            from_iso(value)
+        except (TypeError, ValueError, AttributeError):
+            raise _bad(f"route {old_id}: {stamp} is not a time") from None
+        made[stamp] = value
+    made.setdefault("created_at", made.get("updated_at") or to_iso(utc_now()))
+    return made
+
+
+def import_routes(tx: Transaction, user: User, reader: Any, ids: IDMap, options: CopyOptions) -> PartReport:
+    """Saved routes read back as new routes of the account's, by the clash
+    rule and the limit a copy has (copy_routes)."""
+    theirs = []
+    for line in reader:
+        made = _checked_route(line)
+        theirs.append((made["id"], made))
+    return _add_routes(tx, user, theirs, ids, options, keep_times=True)
+
+
+def left_routes(tx: Transaction, user: User) -> None:
+    """The account's routes that nobody else sees go with it, deleted ones
+    too (the account is gone, so nobody restores them). A route it shared
+    stays, as an account delete leaves it, for the people it is shared with."""
+    tx.delete_where(
+        BUCKET_SAVED_ROUTES,
+        lambda _key, record: record.get("owner_id") == user.id and (record.get("deleted_at") is not None or not _is_shared(record)),
+    )
+
+
+_PLANNER_FIELDS = ("planner", "recent_places")
+
+
+def export_planner(tx: Transaction, user: User, out: Any) -> None:
+    """One line, {planner, recent_places}, with whichever the account has."""
+    record = tx.get(BUCKET_USERS, user.id) or {}
+    line = {name: record[name] for name in _PLANNER_FIELDS if record.get(name)}
+    if line:
+        out.write(line)
+
+
+def import_planner(tx: Transaction, user: User, reader: Any, ids: IDMap, options: CopyOptions) -> PartReport:
+    """export_planner's line given to the account, each only when it has none
+    of its own, as copy_planner does. Counted as one for the defaults and one
+    per place."""
+    import msgspec
+
+    from app.routes.planner import PlannerPrefs, RecentPlace
+    from app.routing import costs
+
+    report = PartReport()
+    for line in reader:
+        prefs = line.get("planner")
+        places = line.get("recent_places")
+        stored_prefs: dict[str, Any] | None = None
+        if prefs:
+            if not isinstance(prefs, dict):
+                raise _bad_planner("planner is not an object")
+            known = {name: value for name, value in prefs.items() if name in PlannerPrefs.__struct_fields__}
+            try:
+                known["road_rules"] = costs.rules_from_legacy(prefs)
+                built = msgspec.to_builtins(msgspec.convert(known, PlannerPrefs))
+            except (msgspec.ValidationError, ValueError, TypeError, KeyError, AttributeError) as fault:
+                raise _bad_planner(str(fault)) from None
+            stored_prefs = {name: built[name] for name in known}
+        kept_places: list[dict[str, Any]] = []
+        if places:
+            if not isinstance(places, list):
+                raise _bad_planner("recent_places is not a list")
+            try:
+                kept_places = [msgspec.to_builtins(msgspec.convert(place, RecentPlace)) for place in places][:MAX_PLACES]
+            except (msgspec.ValidationError, ValueError, TypeError) as fault:
+                raise _bad_planner(f"a recent place: {fault}") from None
+        target = tx.get(BUCKET_USERS, user.id)
+        if target is None:
+            continue
+        changed = False
+        if stored_prefs:
+            if target.get("planner"):
+                report.skipped += 1
+            else:
+                target["planner"] = stored_prefs
+                report.copied += 1
+                changed = True
+        if kept_places:
+            if target.get("recent_places"):
+                report.skipped += len(kept_places)
+            else:
+                target["recent_places"] = kept_places
+                report.copied += len(kept_places)
+                changed = True
+        if changed:
+            tx.put(BUCKET_USERS, user.id, target)
+    return report
+
+
+def _bad_planner(why: str) -> Exception:
+    from app.models.transfer import BadBundleError
+
+    return BadBundleError(f"planner: {why}")
+
+
+register_user_data("saved_routes", copy_routes, export=export_routes, import_=import_routes, mirror=SavedRoutesMirror(), left=left_routes)
+register_user_data("planner", copy_planner, export=export_planner, import_=import_planner, not_mirrored=SETTINGS_NOT_MIRRORED)
 register_user_data_not_copied(
     "routes_shared_with_them", "other people's routes, shared with this person by name: their owners share them again"
 )
