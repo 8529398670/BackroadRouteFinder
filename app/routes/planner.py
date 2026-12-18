@@ -818,6 +818,10 @@ MapLabels = Annotated[Literal["local", "english"], Meta(description="local: name
 MapSource = Annotated[Literal["public", "self"], Meta(description="public: the map from OpenStreetMap's and OpenFreeMap's tile servers; "
                                                       "self: the map from this server's own tiles, when the owner has cut them (/tiles/tiles.json).")]
 
+NavReturn = Annotated[Literal["recenter", "auto", "follow"], Meta(description="What navigation does after you move the map by hand. recenter: it stays "
+                                                                 "until you tap Recenter; auto: it returns to the car after 10 seconds; "
+                                                                 "follow: it keeps following the car at the angle you chose.")]
+
 
 class PlannerPrefs(Reply):
     api_name: ClassVar[str] = "PlannerPrefs"
@@ -836,6 +840,7 @@ class PlannerPrefs(Reply):
     loop_reuse: LoopReuse = 3.0
     map_labels: MapLabels = "local"
     map_source: MapSource = "public"
+    nav_return: NavReturn = "recenter"
 
 
 class PrefsReply(Reply):
@@ -889,6 +894,7 @@ class SetPrefs(RequestType):
     loop_reuse: LoopReuse | None = None
     map_labels: MapLabels | None = None
     map_source: MapSource | None = None
+    nav_return: NavReturn | None = None
     secondary_is_main: LegacySecondary = None
     allow_unpaved: LegacyUnpaved = None
 
@@ -910,7 +916,8 @@ def set_prefs(request: Request, body: SetPrefs) -> PrefsReply:
                          loop_points=body.loop_points or defaults.loop_points,
                          loop_reuse=body.loop_reuse if body.loop_reuse is not None else defaults.loop_reuse,
                          map_labels=body.map_labels or _stored(request, "map_labels", ("local", "english")),
-                         map_source=body.map_source or _stored(request, "map_source", ("public", "self")))
+                         map_source=body.map_source or _stored(request, "map_source", ("public", "self")),
+                         nav_return=body.nav_return or _stored(request, "nav_return", ("recenter", "auto", "follow")))
     stored = msgspec.to_builtins(prefs)
     if not saved_routes.set_prefs(get_store(request), actor_from(request).user.id, stored):
         raise Refused.internal("planner prefs: the signed-in account has no record")
@@ -918,7 +925,7 @@ def set_prefs(request: Request, body: SetPrefs) -> PrefsReply:
 
 
 def _stored(request: Request, name: str, allowed: tuple[str, ...]) -> str:
-    """A map setting saved on its own (map-labels, map-source), kept when the
+    """A map setting saved on its own (map-labels, map-source, nav-return), kept when the
     planner's defaults are saved without it; the first allowed is the default."""
     stored = saved_routes.get_prefs(get_store(request), actor_from(request).user.id) or {}
     return stored.get(name) if stored.get(name) in allowed else allowed[0]
@@ -956,6 +963,24 @@ def set_map_source(request: Request, body: SetMapSource) -> PrefsReply:
     store, user_id = get_store(request), actor_from(request).user.id
     stored = dict(saved_routes.get_prefs(store, user_id) or {})
     stored["map_source"] = body.map_source
+    if not saved_routes.set_prefs(store, user_id, stored):
+        raise Refused.internal("planner prefs: the signed-in account has no record")
+    return _prefs_reply(request)
+
+
+class SetNavReturn(RequestType):
+    nav_return: NavReturn
+
+
+@route(
+    "POST /api/planner/nav-return", summary="Change what navigation does after you move the map",
+    tag="Planner",
+    description="Saves nav_return alone; the rest of your planner defaults stay as they are.",
+)
+def set_nav_return(request: Request, body: SetNavReturn) -> PrefsReply:
+    store, user_id = get_store(request), actor_from(request).user.id
+    stored = dict(saved_routes.get_prefs(store, user_id) or {})
+    stored["nav_return"] = body.nav_return
     if not saved_routes.set_prefs(store, user_id, stored):
         raise Refused.internal("planner prefs: the signed-in account has no record")
     return _prefs_reply(request)

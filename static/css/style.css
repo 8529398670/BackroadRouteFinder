@@ -972,6 +972,18 @@ body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-ins
 .nav-next-text { font-size: 1.1rem; font-weight: 500; overflow-wrap: anywhere; }
 .nav-recenter { position: absolute; bottom: 1.75rem; left: 50%; transform: translateX(-50%); z-index: 500; }
 .nav-recenter[hidden] { display: none; }
+.nav-map-card { position: relative; }
+.nav-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.5rem; }
+.nav-trip { display: flex; flex: 1 1 18rem; align-items: center; gap: 0.5rem; min-width: 0; }
+.nav-trip-text { flex: 1 1 auto; min-width: 0; line-height: 1.3; }
+.nav-trip-text > span { display: inline-block; margin-right: 0.5rem; }
+.nav-trip .btn { flex: 0 0 auto; }
+.nav-tools { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.nav-needle { width: 1.25rem; height: 1.25rem; vertical-align: -0.25rem; }
+#nav-orient { position: relative; }
+.nav-orient-lock { position: absolute; right: 0.15rem; bottom: 0; font-size: 0.65rem; }
+#nav-orient[aria-pressed="false"] .nav-orient-lock { display: none; }
+.nav-options-menu { width: 19rem; max-width: calc(100vw - 2rem); }
 #nav-steps .list-group-item.active i { color: inherit; }
 .nav-step-num { min-width: 1.75rem; text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; opacity: 0.7; }
 /* Drive view: a MapLibre map over the Leaflet one, the same size (an id, as
@@ -995,28 +1007,59 @@ body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-ins
   display: none !important;
 }
 
-/* Navigate in full screen (navigate.js): the panel fills the screen, the map
-   takes what the turn card and the controls leave. */
-#navigate-panel:fullscreen, #live-panel:fullscreen { background: var(--bs-body-bg); overflow: auto; padding: 0.5rem; }
-#navigate-panel:fullscreen .nav-map, #live-panel:fullscreen .nav-map { height: calc(100vh - 13rem); }
-#navigate-panel:-webkit-full-screen, #live-panel:-webkit-full-screen { background: var(--bs-body-bg); overflow: auto; padding: 0.5rem; }
-#navigate-panel:-webkit-full-screen .nav-map, #live-panel:-webkit-full-screen .nav-map { height: calc(100vh - 13rem); }
-/* Where the browser has no fullscreen for a page element (iPhone Safari):
-   the panel is laid over the page instead, under Bootstrap's offcanvas (1045)
-   so the steps list still opens over it. */
-#navigate-panel.nav-full, #live-panel.nav-full { position: fixed; inset: 0; z-index: 1040; background: var(--bs-body-bg); overflow: auto; padding: 0.5rem; padding-top: max(0.5rem, env(safe-area-inset-top)); padding-bottom: max(0.5rem, env(safe-area-inset-bottom)); }
-#navigate-panel.nav-full .nav-map, #live-panel.nav-full .nav-map { height: calc(100dvh - 13rem); min-height: 280px; }
+/* Navigate in full screen (navigate.js): the map is the whole screen and the
+   turn card, the trip bar and the map's buttons float over it. The panel is
+   laid over the page, under Bootstrap's offcanvas (1045) so the steps list
+   opens over it. navigate.js measures what covers the map's edges into
+   --nav-inset-*, so nothing else has to know how tall the turn card is. */
+.nav-full {
+  --nav-safe-t: max(0.5rem, env(safe-area-inset-top));
+  --nav-safe-r: max(0.5rem, env(safe-area-inset-right));
+  --nav-safe-b: max(0.5rem, env(safe-area-inset-bottom));
+  --nav-safe-l: max(0.5rem, env(safe-area-inset-left));
+}
+.view.view-full.nav-full { position: fixed; inset: 0; z-index: 1040; width: 100%; max-width: none; height: 100vh; height: 100dvh; margin: 0; padding: 0; overflow: hidden; background: var(--bs-body-bg); }
 html.nav-full-page, html.nav-full-page body { overflow: hidden; }
+html.nav-full-page { scrollbar-gutter: auto; }
+.nav-full .nav-map-card { position: absolute; inset: 0; z-index: 0; margin: 0; border: 0; border-radius: 0; }
+.view.nav-full .nav-map { height: 100%; min-height: 0; }
+.nav-full .nav-top { position: absolute; z-index: 2; top: var(--nav-safe-t); left: var(--nav-safe-l); right: var(--nav-safe-r); max-width: 36rem; display: flex; flex-direction: column; gap: 0.5rem; pointer-events: none; }
+.nav-full .nav-top > * { margin: 0 !important; pointer-events: auto; box-shadow: var(--bs-box-shadow); }
+.nav-full .nav-next { order: -1; }
+.nav-full .nav-controls { display: contents; }
+.nav-full .nav-trip { position: absolute; z-index: 2; left: var(--nav-safe-l); right: var(--nav-safe-r); bottom: var(--nav-safe-b); max-width: 36rem; margin: 0 auto; padding: 0.5rem 0.75rem; background: var(--bs-body-bg); border: 1px solid var(--bs-border-color); border-radius: var(--bs-border-radius-lg); box-shadow: var(--bs-box-shadow); }
+.nav-full .nav-trip .btn { min-height: 44px; min-width: 44px; }
+/* A column down the right edge; one too long for the screen wraps to its left. */
+.nav-full .nav-tools { position: absolute; z-index: 3; top: calc(var(--nav-inset-top, 0px) + 0.5rem); right: var(--nav-safe-r); bottom: calc(var(--nav-inset-bottom, 0px) + 2rem); width: 44px; flex-flow: column wrap-reverse; align-content: flex-start; pointer-events: none; }
+.nav-full .nav-tools > * { pointer-events: auto; }
+.nav-full .nav-tools .btn { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; font-size: 1.15rem; border-radius: 50%; border-color: var(--bs-border-color); box-shadow: var(--bs-box-shadow-sm); }
+.nav-full .nav-tools .btn:not(.active):not(:hover) { background: var(--bs-body-bg); color: var(--bs-body-color); }
+.nav-full .nav-tools .btn[hidden] { display: none; }
+/* Beside the buttons rather than where Popper puts it, so it fits a phone on its side. */
+.nav-full .nav-options-menu.show { position: fixed !important; inset: calc(var(--nav-inset-top, 0px) + 0.5rem) calc(var(--nav-safe-r) + 52px) auto auto !important; transform: none !important; margin: 0 !important; max-width: calc(100vw - 52px - var(--nav-safe-r) - var(--nav-safe-l)); max-height: calc(100dvh - var(--nav-inset-top, 0px) - 1rem - var(--nav-safe-b)); overflow-y: auto; }
+.nav-full .nav-recenter { bottom: calc(var(--nav-inset-bottom, 0px) + 0.75rem); left: calc(50% + var(--nav-inset-left, 0px) / 2); min-height: 44px; white-space: nowrap; }
+.nav-full .leaflet-top { top: var(--nav-inset-top, 0px); }
+.nav-full .leaflet-bottom, .nav-full .maplibregl-ctrl-bottom-left, .nav-full .maplibregl-ctrl-bottom-right { bottom: var(--nav-inset-bottom, 0px); }
+.nav-full .leaflet-left { left: var(--nav-inset-left, env(safe-area-inset-left)); }
+@media (max-width: 400px) {
+  .nav-full .nav-trip-label { display: none; }
+}
+/* A phone on its side: the turn card and the trip bar share a left column (SIDE in navigate.js). */
+@media (orientation: landscape) and (max-height: 500px) {
+  .nav-full .nav-top, .nav-full .nav-trip { right: auto; width: min(40vw, 22rem); margin: 0; }
+  .nav-full .nav-trip { flex-wrap: wrap; }
+  .nav-full .nav-trip-text { flex-basis: 100%; }
+  .nav-full .nav-trip .btn { flex: 1 1 auto; }
+  .nav-full .nav-turn-icon { font-size: 2.25rem; }
+  .nav-full .nav-next-distance { font-size: 1.5rem; }
+  .nav-full .nav-next-text { font-size: 1rem; }
+}
 
 /* The Live screen (live_nav.js): Navigate's guidance under a target box and a
    strip of the routes on offer. Before there is a route (.nav-idle) only the
    map and its view buttons show. */
 .nav-idle .nav-next,
-.nav-idle #nav-title,
-.nav-idle #nav-remaining,
-.nav-idle #nav-eta,
-.nav-idle #nav-stop,
-.nav-idle [data-bs-target="#nav-steps-panel"] { display: none !important; }
+.nav-idle .nav-trip { display: none !important; }
 #live-panel .nav-auto-switch { display: none !important; }
 .live-target { position: relative; }
 .live-results { position: absolute; left: 0; right: 0; top: 100%; z-index: 1050; max-height: 50vh; overflow: auto; }
@@ -1029,7 +1072,14 @@ html.nav-full-page, html.nav-full-page body { overflow: hidden; }
   #live-panel .nav-map { height: calc(100vh - 22rem); min-height: 380px; }
 }
 
-#live-panel.nav-full .nav-map, #live-panel:fullscreen .nav-map { height: calc(100dvh - 19rem); min-height: 240px; }
+/* Live in full screen: the target box only while there is nothing to drive; the
+   routes on offer in a strip along the bottom. */
+#live-panel.nav-full #live-form, #live-panel.nav-full #live-status { position: relative; z-index: 4; margin: 0 !important; padding: var(--nav-safe-t) var(--nav-safe-r) 0 var(--nav-safe-l); }
+#live-panel.nav-full #live-status { z-index: 2; width: fit-content; padding-top: 0.25rem; }
+#live-panel.nav-full #live-status:not(:empty) { margin: 0.5rem var(--nav-safe-l) 0 !important; padding: 0.25rem 0.5rem; background: var(--bs-body-bg); border-radius: var(--bs-border-radius); }
+#live-panel.nav-full:not(:has(.nav-idle)) #live-form, #live-panel.nav-full:not(:has(.nav-idle)) #live-status { display: none !important; }
+#live-panel.nav-full .live-routes { position: absolute; z-index: 2; left: max(var(--nav-safe-l), calc(var(--nav-inset-left, 0px) + 0.5rem)); right: var(--nav-safe-r); bottom: calc(var(--nav-trip-height, 0px) + var(--nav-safe-b)); margin: 0 !important; }
+#live-panel.nav-full .live-route.btn-outline-secondary:not(:hover) { background: var(--bs-body-bg); }
 
 /* Opened through a view link: app.js marks <html> data-viewing. The cards
    about how this account signs in carry data-sign-in and go, since the server

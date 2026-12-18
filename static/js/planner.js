@@ -183,6 +183,8 @@ const Planner = {
     this.places = places.places;
     this.options = this.copyOptions( this.fromPrefs( prefs.prefs ) );
     this.mapLabels = prefs.prefs.map_labels || "local";
+    // A view-only session keeps its own choice, in the browser.
+    if ( !this.viewOnly() ) Navigate.keepReturnMode( prefs.prefs.nav_return );
     Dom.get( "plan-map-labels" ).checked = this.mapLabels === "english";
     Basemap.set( this.mapLabels );
     this.mapSource = prefs.prefs.map_source || "public";
@@ -1195,6 +1197,7 @@ const Planner = {
       alternatives: options.alternatives || 1, off_map_engines: options.off_map_engines !== false,
       loop_radius: options.loop.radius , loop_unit: options.loop.unit , loop_points: options.loop.points , loop_reuse: options.loop.reuse,
       map_labels: this.mapLabels || "local", map_source: this.mapSource || "public",
+      nav_return: Navigate.returnMode(),
     } );
     Dom.toast( I18n.get( "plan.prefs_saved" ) , "ok" );
   },

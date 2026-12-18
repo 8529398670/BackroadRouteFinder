@@ -4053,6 +4053,7 @@ The disk, and each instance's share
 | POST | [`/api/live/resolve`](#post-apiliveresolve) | Turn a map link into a destination | browser session or API key, anyone signed in |
 | POST | [`/api/planner/map-labels`](#post-apiplannermap-labels) | Change your map's labels | browser session or API key, anyone signed in |
 | POST | [`/api/planner/map-source`](#post-apiplannermap-source) | Change where your map comes from | browser session or API key, anyone signed in |
+| POST | [`/api/planner/nav-return`](#post-apiplannernav-return) | Change what navigation does after you move the map | browser session or API key, anyone signed in |
 | GET | [`/api/planner/places`](#get-apiplannerplaces) | Your recent places | browser session or API key, anyone signed in |
 | POST | [`/api/planner/places`](#post-apiplannerplaces) | Remember recent places | browser session or API key, anyone signed in |
 | POST | [`/api/planner/places/clear`](#post-apiplannerplacesclear) | Forget your recent places | browser session or API key, anyone signed in |
@@ -4154,6 +4155,31 @@ Saves map_source alone: the public map servers, or this server's own map tiles. 
 |---|---|---|---|---|
 | `csrf_token` | string | no |  | From GET /api/me. Browser sessions only. |
 | `map_source` | string | yes | one of `public`, `self` | public: the map from OpenStreetMap's and OpenFreeMap's tile servers; self: the map from this server's own tiles, when the owner has cut them (/tiles/tiles.json). |
+
+**Reply 200**: Success
+
+| Field | Type | Required | Limits | Description |
+|---|---|---|---|---|
+| `prefs` | [`PlannerPrefs`](#plannerprefs) | yes |  |  |
+| `saved` | boolean | yes |  | False while these are the server's defaults, not your own. |
+
+### POST /api/planner/nav-return
+
+Change what navigation does after you move the map
+
+Saves nav_return alone; the rest of your planner defaults stay as they are.
+
+|  |  |
+|---|---|
+| Who may call | browser session or API key, anyone signed in |
+| Errors | 400, 401, 403, 429, 503 |
+
+**Request body**
+
+| Field | Type | Required | Limits | Description |
+|---|---|---|---|---|
+| `csrf_token` | string | no |  | From GET /api/me. Browser sessions only. |
+| `nav_return` | string | yes | one of `recenter`, `auto`, `follow` | What navigation does after you move the map by hand. recenter: it stays until you tap Recenter; auto: it returns to the car after 10 seconds; follow: it keeps following the car at the angle you chose. |
 
 **Reply 200**: Success
 
@@ -4271,6 +4297,7 @@ Save how the planner opens for you. Send the whole set; a loop setting or road_f
 | `loop_unit` | string or null | no | one of `mi`, `min` |  |
 | `map_labels` | string or null | no | one of `local`, `english` | local: names as OpenStreetMap's map prints them; english: Latin/English names above the local ones, and place search in English. |
 | `map_source` | string or null | no | one of `public`, `self` | public: the map from OpenStreetMap's and OpenFreeMap's tile servers; self: the map from this server's own tiles, when the owner has cut them (/tiles/tiles.json). |
+| `nav_return` | string or null | no | one of `recenter`, `auto`, `follow` | What navigation does after you move the map by hand. recenter: it stays until you tap Recenter; auto: it returns to the car after 10 seconds; follow: it keeps following the car at the angle you chose. |
 | `off_map_engines` | boolean | no | default `true` |  |
 | `penalty` | number | yes | 1 to 100 | How many times over a minute on a main road counts. 1 is the plain fastest route. |
 | `road_factors` | map of number or null | no |  | Avoid strengths of their own, by road type: how many times over a minute on that type counts when its rule is avoid (unpaved: 2 makes gravel count double however high the penalty). Types left out count the penalty. Left out altogether: the defaults in GET /api/routing/status. |
@@ -5309,6 +5336,7 @@ One of these:
 | `loop_unit` | string | no | one of `mi`, `min`; default `mi` |  |
 | `map_labels` | string | no | one of `local`, `english`; default `local` | local: names as OpenStreetMap's map prints them; english: Latin/English names above the local ones, and place search in English. |
 | `map_source` | string | no | one of `public`, `self`; default `public` | public: the map from OpenStreetMap's and OpenFreeMap's tile servers; self: the map from this server's own tiles, when the owner has cut them (/tiles/tiles.json). |
+| `nav_return` | string | no | one of `recenter`, `auto`, `follow`; default `recenter` | What navigation does after you move the map by hand. recenter: it stays until you tap Recenter; auto: it returns to the car after 10 seconds; follow: it keeps following the car at the angle you chose. |
 | `off_map_engines` | boolean | no | default `true` | Off our map, plan with the other engines alone (PlanRoute.off_map=engines). |
 | `penalty` | number | no | 1 to 100; default `8` | How many times over a minute on a main road counts. 1 is the plain fastest route. |
 | `road_factors` | map of number | no |  | Avoid strengths of their own, by road type: how many times over a minute on that type counts when its rule is avoid (unpaved: 2 makes gravel count double however high the penalty). Types left out count the penalty. Left out altogether: the defaults in GET /api/routing/status. |

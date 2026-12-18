@@ -14,13 +14,16 @@
 // once every REROUTE_MS. Turns are spoken (speechSynthesis) unless muted, and
 // the screen is kept awake (Wake Lock) while driving. Stopped or crawling,
 // the phone's compass (compass.js) says which way is ahead; the screen can go
-// fullscreen: the browser's own where it allows it, else (iPhone Safari) the
-// panel is laid over the whole page instead (.nav-full).
+// fullscreen: the panel is laid over the whole page (.nav-full), and the page
+// itself goes to the browser's own full screen where there is one (not iPhone
+// Safari), so menus, the steps list and messages still open over the map.
 //
 // Drive view (a toggle, kept per device) swaps the flat map for a tilted,
 // heading-up one that follows the car like a car's own GPS: a MapLibre map of
 // its own (Leaflet cannot tilt), over the Leaflet one, drawing the route
-// itself. Everything else (the turn card, prompts, rerouting) is shared.
+// itself. Everything else (the turn card, prompts, rerouting) is shared. It
+// turns, tilts and zooms by hand; what that does to following the car is each
+// person's choice (RETURN). North up locks it: a twist does nothing.
 //
 // The Live screen (live_nav.js) drives through this too, with its own panel
 // (#nav-live moved into it) and a trip marked live: the other routes it
@@ -33,6 +36,17 @@ const Navigate = {
   MUTE: "navigate-muted",
   // "north" (north always up) or "heading" (the way the car is going up).
   ORIENT: "navigate-orientation",
+  // The drive view's own, heading-up unless changed.
+  DRIVE_ORIENT: "navigate-drive-orientation",
+  // After the map is moved by hand: "recenter" (stay until Recenter), "auto"
+  // (back to the car after RETURN_MS) or "follow" (drive view: keep following
+  // at the angle it was turned to). Kept on the account (PlannerPrefs.nav_return),
+  // with this copy for offline and for pages with no account.
+  RETURN: "navigate-return",
+  RETURN_MODES: [ "recenter" , "auto" , "follow" ],
+  RETURN_MS: 10000,
+  // A phone on its side, as in style.css: the turn card is a left column.
+  SIDE: "(orientation: landscape) and (max-height: 500px)",
   // Below this speed (m/s) the GPS heading is noise; the line's own direction is used.
   HEADING_MIN_SPEED: 1.5,
   // Heading-up puts the car this share of the map's height below the middle,
@@ -79,6 +93,16 @@ const Navigate = {
   rerouting: false,
   spoken: {},
   following: true,
+  // What was set by hand in the drive view: turn (degrees off the way being
+  // followed), pitch, zoom. Each is null while the car decides.
+  hand: { turn: null , pitch: null , zoom: null },
+  gesture: null,
+  // A finger or the mouse is down on the drive view.
+  held: false,
+  returnTimer: null,
+  fullPanel: null,
+  nativeFull: false,
+  insets: { top: 0 , bottom: 0 , left: 0 },
   bearing: 0,
   arrived: false,
   active: false,
@@ -114,12 +138,15 @@ const Navigate = {
     auto.checked = window.localStorage.getItem( this.AUTO ) !== "off";
     auto.addEventListener( "change" , () => window.localStorage.setItem( this.AUTO , auto.checked ? "on" : "off" ) );
     this.renderMute();
-    Dom.get( "nav-orient" ).addEventListener( "click" , () => {
-      const mode = this.orientation() === "heading" ? "north" : "heading";
+    const orient = ( mode ) => {
       if ( mode === "heading" ) this.askCompass();
       this.setOrientation( mode );
-    } );
+    };
+    Dom.get( "nav-orient" ).addEventListener( "click" , () => orient( this.orientation() === "heading" ? "north" : "heading" ) );
+    Dom.all( "input[name=nav-orient-mode]" ).forEach( ( input ) => input.addEventListener( "change" , () => orient( input.value ) ) );
+    Dom.all( "input[name=nav-return]" ).forEach( ( input ) => input.addEventListener( "change" , () => this.setReturnMode( input.value ) ) );
     this.renderOrientation();
+    this.renderReturnMode();
     Dom.get( "nav-view" ).addEventListener( "click" , () => this.setView( this.driveOn() ? "map" : "drive" ) );
     this.renderView();
     Basemap.listen( () => this.restyleDrive() );
@@ -137,13 +164,22 @@ const Navigate = {
     const full = Dom.get( "nav-fullscreen" );
     full.addEventListener( "click" , () => this.toggleFullscreen() );
     [ "fullscreenchange" , "webkitfullscreenchange" ].forEach( ( name ) => document.addEventListener( name , () => {
-      this.renderFullscreen();
-      window.setTimeout( () => this.resizeMaps() , 50 );
+      // Left by Esc or Back: the layout goes with it.
+      const on = Boolean( this.fullscreenElement() );
+      if ( this.nativeFull && !on ) this.setFullscreen( false );
+      this.nativeFull = on;
+      this.resizeSoon();
     } ) );
+    if ( window.ResizeObserver ) {
+      const watch = new ResizeObserver( () => this.layout() );
+      [ "nav-top" , "nav-trip" , "live-routes" , "live-form" , "live-status" ].forEach( ( id ) => { if ( Dom.get( id ) ) watch.observe( Dom.get( id ) ); } );
+    }
     this.renderFullscreen();
     window.addEventListener( "gps" , ( event ) => { if ( this.active ) this.onFix( event.detail ); } );
     window.addEventListener( "gps-error" , ( event ) => { if ( this.active ) this.showGps( event.detail.message , true ); } );
     window.addEventListener( "nav" , ( event ) => {
+      // Another screen: full screen was this one's.
+      if ( this.fullPanel && this.fullPanel.dataset.view !== event.detail.screen ) this.setFullscreen( false );
       if ( event.detail.screen !== "navigate" ) return;
       this.show();
     } );
@@ -180,7 +216,9 @@ const Navigate = {
     Nav.go( Nav.pathOf( "navigate" ) );
   },
 
-  load( trip ) {
+  // keepView: the same drive with a new line (a reroute, another route on
+  // offer), so a map moved by hand stays where it was put.
+  load( trip , keepView ) {
     this.trip = trip;
     this.line = Geo.flatten( trip.route.runs );
     this.cum = Geo.cumulative( this.line );
@@ -189,7 +227,7 @@ const Navigate = {
     this.offCount = 0;
     this.spoken = {};
     this.arrived = false;
-    this.following = true;
+    if ( !keepView ) this.letGo();
     this.steps = this.stepsOf( trip.route );
     this.timeline();
     this.active = true;
@@ -201,7 +239,7 @@ const Navigate = {
   // found on its line by the next fix. quiet: the same way, planned again
   // (a refresh), so a turn already announced is not announced again.
   swap( trip , quiet ) {
-    this.load( trip );
+    this.load( trip , true );
     if ( !this.map ) return;
     this.drawTrip( false );
     this.drawDone();
@@ -239,7 +277,9 @@ const Navigate = {
     Compass.stop();
     Basemap.watchOffline( false );
     this.pendingReroute = false;
-    if ( this.fullscreenOn() ) this.toggleFullscreen();
+    this.setFullscreen( false );
+    this.letGo();
+    this.clearTrip();
     if ( window.speechSynthesis ) window.speechSynthesis.cancel();
     this.release();
     this.render();
@@ -257,6 +297,13 @@ const Navigate = {
     this.offCount = 0;
     Gps.stop( "navigate" );
     Dom.show( Dom.get( "nav-off-route" ) , false );
+    this.letGo();
+    this.clearTrip();
+    this.render();
+  },
+
+  // The ended trip's line and pins, off both maps.
+  clearTrip() {
     if ( this.routeLayer ) {
       this.routeLayer.clearLayers();
       this.doneLayer.clearLayers();
@@ -269,7 +316,6 @@ const Navigate = {
     } );
     ( this.glPins || [] ).forEach( ( pin ) => pin.remove() );
     this.glPins = [];
-    this.render();
   },
 
   // Live with nothing to drive: the map follows the car.
@@ -366,7 +412,8 @@ const Navigate = {
     this.map.setView( [ 40.3 , -82.8 ] , 7 );
     this.map.on( "click" , ( event ) => { if ( this.tapHandler ) this.tapHandler( event.latlng.lat , event.latlng.lng ); } );
     // Moving the map by hand stops it following until Recenter.
-    this.map.on( "dragstart" , () => { this.following = false; this.renderRecenter(); } );
+    this.map.on( "dragstart" , () => this.takeOver() );
+    this.map.on( "dragend" , () => this.armReturn() );
   },
 
   drawTrip( fit ) {
@@ -488,7 +535,7 @@ const Navigate = {
   },
 
   renderRecenter() {
-    Dom.show( Dom.get( "nav-recenter" ) , this.active && !this.following );
+    Dom.show( Dom.get( "nav-recenter" ) , ( this.active || this.previewing ) && ( !this.following || this.handSet() ) );
   },
 
   muted() {
@@ -510,29 +557,159 @@ const Navigate = {
     button.title = label;
   },
 
+  // Of the view showing: the flat map and the drive view each keep their own.
   orientation() {
+    if ( this.driveOn() ) return window.localStorage.getItem( this.DRIVE_ORIENT ) === "north" ? "north" : "heading";
     return window.localStorage.getItem( this.ORIENT ) === "heading" ? "heading" : "north";
   },
 
   setOrientation( mode ) {
-    window.localStorage.setItem( this.ORIENT , mode );
+    const drive = this.driveOn();
+    window.localStorage.setItem( drive ? this.DRIVE_ORIENT : this.ORIENT , mode );
+    this.hand.turn = null;
     this.renderOrientation();
+    this.renderRecenter();
+    if ( drive ) {
+      if ( !this.gl ) return;
+      // Looking somewhere else: north turns the map where it is; the way ahead needs the car.
+      if ( mode === "north" && !this.following ) this.gl.easeTo( { bearing: 0 , duration: 300 , essential: true } );
+      else this.recenter();
+      return;
+    }
     if ( !this.map ) return;
     if ( mode === "north" ) this.map.setBearing( 0 );
     if ( Gps.last ) {
       this.follow( Gps.last );
       this.me.update( this.dotFix( Gps.last ) );
     }
+    this.renderNeedle();
   },
 
   renderOrientation() {
-    const heading = this.orientation() === "heading";
+    const north = this.orientation() === "north";
     const button = Dom.get( "nav-orient" );
-    button.setAttribute( "aria-pressed" , String( heading ) );
-    button.querySelector( "i" ).className = "bi " + ( heading ? "bi-cursor-fill" : "bi-compass" );
-    const label = I18n.get( heading ? "navigate.heading_up" : "navigate.north_up" );
+    button.setAttribute( "aria-pressed" , String( north ) );
+    const label = I18n.get( north ? "navigate.north_up" : "navigate.heading_up" );
     button.setAttribute( "aria-label" , label );
     button.title = label;
+    Dom.get( north ? "nav-orient-north" : "nav-orient-heading" ).checked = true;
+    if ( this.gl ) {
+      if ( north ) this.gl.touchZoomRotate.disableRotation();
+      else this.gl.touchZoomRotate.enableRotation();
+    }
+    this.renderNeedle();
+  },
+
+  // The compass needle: where north is on the screen.
+  renderNeedle() {
+    let turn = 0;
+    if ( this.driveOn() ) turn = this.gl ? -this.gl.getBearing() : 0;
+    else if ( this.map ) turn = this.map.getBearing();
+    Dom.get( "nav-needle" ).style.transform = "rotate(" + Math.round( turn ) + "deg)";
+  },
+
+  // --- moved by hand ---------------------------------------------------------------------
+
+  returnMode() {
+    const mode = window.localStorage.getItem( this.RETURN );
+    return this.RETURN_MODES.includes( mode ) ? mode : this.RETURN_MODES[ 0 ];
+  },
+
+  // The account's choice, from the planner's defaults.
+  keepReturnMode( mode ) {
+    if ( !this.RETURN_MODES.includes( mode ) ) return;
+    window.localStorage.setItem( this.RETURN , mode );
+    this.renderReturnMode();
+  },
+
+  async setReturnMode( mode ) {
+    this.keepReturnMode( mode );
+    window.clearTimeout( this.returnTimer );
+    this.armReturn();
+    // No account to keep it on (a public link, offline), or a read-only one: this browser only.
+    if ( this.host || !navigator.onLine || Planner.viewOnly() ) return;
+    try {
+      await Api.post( "/api/planner/nav-return" , { nav_return: mode } );
+    } catch ( error ) {
+      Dom.toast( error.message , "error" );
+    }
+  },
+
+  renderReturnMode() {
+    Dom.get( "nav-return-" + this.returnMode() ).checked = true;
+  },
+
+  handSet() {
+    return this.driveOn() && ( this.hand.turn !== null || this.hand.pitch !== null || this.hand.zoom !== null );
+  },
+
+  // Follow the car again, as the car decides.
+  letGo() {
+    window.clearTimeout( this.returnTimer );
+    this.following = true;
+    this.hand = { turn: null , pitch: null , zoom: null };
+  },
+
+  // The map is the hand's until Recenter (or armReturn's timer).
+  takeOver() {
+    window.clearTimeout( this.returnTimer );
+    this.following = false;
+    this.renderRecenter();
+  },
+
+  // "auto": back to the car once it has been left alone for a while.
+  armReturn() {
+    window.clearTimeout( this.returnTimer );
+    if ( this.returnMode() !== "auto" || ( this.following && !this.handSet() ) ) return;
+    this.returnTimer = window.setTimeout( () => this.recenter() , this.RETURN_MS );
+  },
+
+  // The drive view's gestures. Only a hand's moves carry originalEvent; the
+  // camera following the car has none.
+  watchGestures( gl ) {
+    // The camera holds still from the first touch: moving it, even before the
+    // touch is a gesture yet, would make MapLibre forget the touch. Capture, so
+    // this is ahead of MapLibre's own listeners.
+    const hold = () => {
+      if ( !this.held ) gl.stop();
+      this.held = true;
+    };
+    const release = ( event ) => { if ( !event.touches || event.touches.length === 0 ) this.held = false; };
+    const box = gl.getCanvasContainer();
+    [ "touchstart" , "mousedown" ].forEach( ( name ) => box.addEventListener( name , hold , { capture: true , passive: true } ) );
+    [ "touchend" , "touchcancel" , "mouseup" , "blur" ].forEach( ( name ) => window.addEventListener( name , release , { capture: true , passive: true } ) );
+    const byHand = ( name , run ) => gl.on( name , ( event ) => { if ( event.originalEvent ) run( event ); } );
+    byHand( "movestart" , () => {
+      window.clearTimeout( this.returnTimer );
+      this.gesture = this.gesture || {};
+    } );
+    byHand( "dragstart" , ( event ) => {
+      // Two fingers turning, tilting or pinching drift too: not a drag.
+      const touches = event.originalEvent.touches;
+      if ( !touches || touches.length < 2 ) this.takeOver();
+    } );
+    const turned = ( kind ) => {
+      this.gesture = Object.assign( this.gesture || {} , { [ kind ]: true } );
+      if ( kind !== "zoom" && this.returnMode() !== "follow" ) this.takeOver();
+    };
+    byHand( "rotatestart" , () => { if ( this.orientation() !== "north" ) turned( "turn" ); } );
+    byHand( "pitchstart" , () => turned( "pitch" ) );
+    byHand( "zoomstart" , () => turned( "zoom" ) );
+    byHand( "moveend" , () => this.gestureEnd() );
+    gl.on( "rotate" , () => this.renderNeedle() );
+  },
+
+  gestureEnd() {
+    const done = this.gesture;
+    this.gesture = null;
+    if ( !done || !this.gl ) return;
+    if ( this.following ) {
+      if ( done.turn ) this.hand.turn = ( this.gl.getBearing() - this.bearing + 540 ) % 360 - 180;
+      if ( done.pitch ) this.hand.pitch = this.gl.getPitch();
+      if ( done.zoom ) this.hand.zoom = this.gl.getZoom();
+    }
+    this.renderRecenter();
+    this.armReturn();
   },
 
   moving( fix ) {
@@ -576,6 +753,7 @@ const Navigate = {
     // leaflet-rotate turns the map clockwise by its bearing, so the heading
     // is up when the map is turned back by it.
     this.map.setBearing( ( 360 - this.bearing ) % 360 );
+    this.renderNeedle();
     // Metres per pixel at this zoom, then the point that far ahead along the heading.
     const cos = Math.cos( fix.lat * Math.PI / 180 );
     const metresPerPixel = 40075016.686 * cos / Math.pow( 2 , zoom + 8 );
@@ -602,8 +780,8 @@ const Navigate = {
   setView( mode ) {
     window.localStorage.setItem( this.VIEW , mode === "drive" ? "drive" : "map" );
     this.renderView();
-    if ( !this.active ) return;
-    this.following = true;
+    if ( !this.active && !this.previewing ) return;
+    this.letGo();
     this.renderRecenter();
     if ( mode === "drive" ) {
       this.askCompass();
@@ -631,14 +809,44 @@ const Navigate = {
     const label = I18n.get( "navigate.drive_view" );
     button.setAttribute( "aria-label" , label );
     button.title = label;
-    // The drive view is always heading-up: the north-up toggle is the flat map's.
-    Dom.show( Dom.get( "nav-orient" ) , !drive );
-    Dom.show( Dom.get( "nav-drive" ) , drive && this.active );
+    Dom.show( Dom.get( "nav-drive" ) , drive && ( this.active || this.previewing ) );
+    this.renderOrientation();
   },
 
   resizeMaps() {
+    this.layout();
     if ( this.map ) this.map.invalidateSize();
     if ( this.gl ) this.gl.resize();
+    if ( this.fullPanel && this.gl && this.driveOn() && Gps.last ) this.driveFollow( Gps.last );
+  },
+
+  // Once the page has taken its new shape.
+  resizeSoon() {
+    window.setTimeout( () => this.resizeMaps() , 50 );
+  },
+
+  // Full screen: how much of the map's edges the turn card, the trip bar and
+  // Live's strip cover, for the CSS (--nav-inset-*) and the drive view's camera.
+  layout() {
+    const panel = this.fullPanel;
+    if ( !panel ) return;
+    const box = panel.getBoundingClientRect();
+    const side = window.matchMedia( this.SIDE ).matches;
+    const rect = ( id ) => {
+      const element = Dom.get( id );
+      const found = element && panel.contains( element ) ? element.getBoundingClientRect() : null;
+      return found && found.height > 0 && found.width > 0 ? found : null;
+    };
+    const card = rect( "nav-top" );
+    const trip = rect( "nav-trip" );
+    const tops = [ rect( "live-form" ) , rect( "live-status" ) , side ? null : card ].filter( Boolean ).map( ( each ) => each.bottom - box.top );
+    const tripHeight = trip && !side ? trip.height + 8 : 0;
+    // The strip sits on the trip bar: placed first, then measured.
+    panel.style.setProperty( "--nav-trip-height" , Math.round( tripHeight ) + "px" );
+    const left = side ? Math.max( 0 , ...[ card , trip ].filter( Boolean ).map( ( each ) => each.right - box.left ) ) : 0;
+    const bottoms = [ rect( "live-routes" ) , side ? null : trip ].filter( Boolean ).map( ( each ) => box.bottom - each.top );
+    this.insets = { top: Math.max( 0 , ...tops ) , bottom: Math.max( 0 , ...bottoms ) , left: left };
+    Object.entries( this.insets ).forEach( ( [ name , value ] ) => panel.style.setProperty( "--nav-inset-" + name , Math.round( value ) + "px" ) );
   },
 
   // Where the drive view looks before there is a fix: the start, facing along the line.
@@ -662,16 +870,15 @@ const Navigate = {
         maxPitch: 70,
         bearing: this.headingOf( null ),
         attributionControl: { compact: true },
-        // Turned and tilted by the car only; dragging and zooming by hand still work.
-        dragRotate: false,
-        pitchWithRotate: false,
-        touchPitch: false,
+        // An angle left near north is meant, not snapped to it.
+        bearingSnap: 0,
         keyboard: false,
         fadeDuration: 0,
+        // North up is locked: the mouse's turn goes with its tilt, so it is undone here.
+        transformCameraUpdate: () => ( this.gesture && this.orientation() === "north" ? { bearing: 0 } : {} ),
       } );
-      gl.touchZoomRotate.disableRotation();
       gl.on( "style.load" , () => this.driveLayers() );
-      gl.on( "dragstart" , () => { this.following = false; this.renderRecenter(); } );
+      this.watchGestures( gl );
       // Live: a tap on another route picks it; anywhere else is a tap on the map.
       gl.on( "click" , ( event ) => {
         const hit = this.pickHandler && gl.getLayer( "nav-others" )
@@ -690,6 +897,7 @@ const Navigate = {
         .setRotation( this.headingOf( null ) )
         .addTo( gl );
       this.glPins = [];
+      this.renderOrientation();
       this.drawDrive();
     } ).catch( () => {
       this.glLoading = null;
@@ -777,18 +985,27 @@ const Navigate = {
     const heading = this.headingOf( fix );
     this.bearing = heading;
     this.glCar.setLngLat( [ fix.lon , fix.lat ] ).setRotation( heading );
-    if ( !this.following ) return;
+    if ( this.gesture && !this.gl.isMoving() ) this.gesture = null;
+    // A camera move now would end the gesture.
+    if ( !this.following || this.gesture || this.held ) return;
     const speed = typeof fix.speed === "number" ? fix.speed : 0;
     const share = Math.min( 1 , Math.max( 0 , ( speed - this.DRIVE_SPEED_SLOW ) / ( this.DRIVE_SPEED_FAST - this.DRIVE_SPEED_SLOW ) ) );
     const target = this.DRIVE_ZOOM_SLOW + ( this.DRIVE_ZOOM_FAST - this.DRIVE_ZOOM_SLOW ) * share;
     this.driveZoom = this.driveZoom === null || this.driveZoom === undefined ? target : this.driveZoom + ( target - this.driveZoom ) * 0.25;
+    const north = this.orientation() === "north";
+    const turn = this.hand.turn || 0;
+    // Low on the screen while the way ahead is up it; in the middle otherwise.
+    const ahead = north ? 0 : this.DRIVE_AHEAD * Math.max( 0 , Math.cos( turn * Math.PI / 180 ) );
     const height = this.gl.getContainer().clientHeight;
+    const inset = this.insets;
+    const carY = inset.top + ( height - inset.top - inset.bottom ) * ( 0.5 + ahead / 2 );
     this.gl.easeTo( {
       center: [ fix.lon , fix.lat ],
-      bearing: heading,
-      pitch: this.DRIVE_PITCH,
-      zoom: this.driveZoom,
-      padding: { top: Math.round( height * this.DRIVE_AHEAD ) , bottom: 0 , left: 0 , right: 0 },
+      bearing: north ? 0 : heading + turn,
+      pitch: this.hand.pitch === null ? this.DRIVE_PITCH : this.hand.pitch,
+      zoom: this.hand.zoom === null ? this.driveZoom : this.hand.zoom,
+      // The padded area's middle is where the car goes.
+      padding: { top: Math.max( 0 , Math.round( 2 * carY - height + inset.bottom ) ) , bottom: Math.round( inset.bottom ) , left: Math.round( inset.left ) , right: 0 },
       duration: animate ? this.DRIVE_EASE_MS : 0,
       easing: ( t ) => t,
       essential: true,
@@ -833,36 +1050,36 @@ const Navigate = {
     return Boolean( document.fullscreenEnabled || document.webkitFullscreenEnabled );
   },
 
-  // Either the browser's fullscreen or the in-page stand-in (.nav-full).
   fullscreenOn() {
-    return Boolean( this.fullscreenElement() ) || this.panelEl().classList.contains( "nav-full" );
+    return this.fullPanel !== null;
   },
 
   toggleFullscreen() {
-    const panel = this.panelEl();
-    if ( panel.classList.contains( "nav-full" ) ) {
-      this.setPageFull( false );
-      return;
-    }
-    if ( this.fullscreenElement() ) {
-      const leave = document.exitFullscreen || document.webkitExitFullscreen;
-      if ( leave ) Promise.resolve( leave.call( document ) ).catch( () => {} );
-      return;
-    }
-    const enter = this.canFullscreen() && ( panel.requestFullscreen || panel.webkitRequestFullscreen );
-    if ( !enter ) {
-      this.setPageFull( true );
-      return;
-    }
-    // Refused (no user gesture, a policy): the in-page stand-in instead.
-    Promise.resolve( enter.call( panel ) ).catch( () => this.setPageFull( true ) );
+    this.setFullscreen( !this.fullscreenOn() );
   },
 
-  setPageFull( on ) {
-    this.panelEl().classList.toggle( "nav-full" , on );
+  setFullscreen( on ) {
+    if ( on === this.fullscreenOn() ) return;
+    const panel = on ? this.panelEl() : this.fullPanel;
+    panel.classList.toggle( "nav-full" , on );
     document.documentElement.classList.toggle( "nav-full-page" , on );
+    this.fullPanel = on ? panel : null;
+    if ( !on ) {
+      this.insets = { top: 0 , bottom: 0 , left: 0 };
+      [ "inset-top" , "inset-bottom" , "inset-left" , "trip-height" ].forEach( ( name ) => panel.style.removeProperty( "--nav-" + name ) );
+    }
     this.renderFullscreen();
-    window.setTimeout( () => this.resizeMaps() , 50 );
+    this.resizeSoon();
+    // The whole page, not the panel: what opens over the map lives outside it.
+    const page = document.documentElement;
+    if ( on && this.canFullscreen() && !this.fullscreenElement() ) {
+      const enter = page.requestFullscreen || page.webkitRequestFullscreen;
+      // Refused (a policy): the panel still covers the page.
+      if ( enter ) Promise.resolve( enter.call( page , { navigationUI: "hide" } ) ).catch( () => {} );
+    } else if ( !on && this.fullscreenElement() ) {
+      const leave = document.exitFullscreen || document.webkitExitFullscreen;
+      if ( leave ) Promise.resolve( leave.call( document ) ).catch( () => {} );
+    }
   },
 
   renderFullscreen() {
@@ -882,9 +1099,10 @@ const Navigate = {
   },
 
   recenter() {
-    this.following = true;
+    this.letGo();
     this.renderRecenter();
-    if ( Gps.last ) this.follow( Gps.last );
+    const fix = Gps.last || ( this.driveOn() ? this.startFix() : null );
+    if ( fix ) this.follow( fix , true );
   },
 
   // --- words and icons ---------------------------------------------------------------
@@ -1106,11 +1324,10 @@ const Navigate = {
       this.load( Object.assign( {} , this.trip , {
         route: { runs: route.runs , steps: route.steps || [] , seconds: route.seconds , meters: route.meters },
         stops: stops,
-      } ) );
+      } ) , true );
       this.save();
-      this.drawTrip();
+      this.drawTrip( this.following );
       this.drawDone();
-      this.following = true;
       Dom.show( Dom.get( "nav-off-route" ) , false );
       this.say( I18n.get( "navigate.rerouted" ) );
       this.render();

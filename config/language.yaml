@@ -459,11 +459,19 @@ navigate:
   mute: "Mute voice"
   unmute: "Turn voice on"
   # The map's orientation toggle; the label names the mode it is in now.
-  north_up: "North up"
+  north_up: "North up (locked)"
   heading_up: "Direction of travel up"
   # The toggle between the flat map and the tilted, follow-the-car view.
   drive_view: "Drive view (3D)"
   drive_label: "Tilted view of the road ahead, following your position."
+  # The options menu on the map.
+  options: "Map options"
+  orient_heading: "Map direction"
+  return_heading: "After I move the map"
+  return_recenter: "Stay until I tap Recenter"
+  return_auto: "Go back to the car after 10 seconds"
+  return_follow: "Keep following at my angle"
+  return_follow_help: "In the 3D view, turning and tilting are kept. Dragging still stops following."
   drive_failed: "The drive view couldn't load, so the flat map is shown."
   auto_reroute: "Reroute automatically"
   eta: "arrive {time}"

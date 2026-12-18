@@ -510,47 +510,72 @@
         <section class="view view-full" data-view="navigate" data-path="/navigate" id="navigate-panel">
           <h2 class="visually-hidden" data-i18n="navigate.heading"></h2>
           <div id="nav-live" hidden>
-            <div id="nav-gps-status" class="alert alert-info py-2 mb-2 small" role="status" hidden></div>
-            <div id="nav-off-route" class="alert alert-warning py-2 mb-2 d-flex flex-wrap align-items-center gap-2" role="alert" hidden>
-              <span id="nav-off-text" class="me-auto"></span>
-              <button id="nav-reroute" type="button" class="btn btn-sm btn-warning"><i class="bi bi-arrow-repeat" aria-hidden="true"></i> <span data-i18n="navigate.reroute"></span></button>
-            </div>
-            <section class="card mb-2 nav-next" aria-live="polite">
-              <div class="card-body d-flex align-items-center gap-3 py-2">
-                <div class="d-flex flex-column align-items-center">
-                  <i id="nav-next-icon" class="bi bi-arrow-up nav-turn-icon" aria-hidden="true"></i>
-                  <span id="nav-next-exit" class="badge text-bg-success nav-exit-badge" hidden></span>
-                </div>
-                <div class="flex-grow-1 min-w-0">
-                  <div id="nav-next-distance" class="nav-next-distance"></div>
-                  <div id="nav-next-text" class="nav-next-text"></div>
-                  <div id="nav-then" class="small text-body-secondary" hidden></div>
-                </div>
+            <!-- In full screen (.nav-full) .nav-top, .nav-tools and .nav-trip float over the map. -->
+            <div id="nav-top" class="nav-top">
+              <div id="nav-gps-status" class="alert alert-info py-2 mb-2 small" role="status" hidden></div>
+              <div id="nav-off-route" class="alert alert-warning py-2 mb-2 d-flex flex-wrap align-items-center gap-2" role="alert" hidden>
+                <span id="nav-off-text" class="me-auto"></span>
+                <button id="nav-reroute" type="button" class="btn btn-sm btn-warning"><i class="bi bi-arrow-repeat" aria-hidden="true"></i> <span data-i18n="navigate.reroute"></span></button>
               </div>
-            </section>
-            <section class="card plan-map-card position-relative">
+              <section class="card mb-2 nav-next" aria-live="polite">
+                <div class="card-body d-flex align-items-center gap-3 py-2">
+                  <div class="d-flex flex-column align-items-center">
+                    <i id="nav-next-icon" class="bi bi-arrow-up nav-turn-icon" aria-hidden="true"></i>
+                    <span id="nav-next-exit" class="badge text-bg-success nav-exit-badge" hidden></span>
+                  </div>
+                  <div class="flex-grow-1 min-w-0">
+                    <div id="nav-next-distance" class="nav-next-distance"></div>
+                    <div id="nav-next-text" class="nav-next-text"></div>
+                    <div id="nav-then" class="small text-body-secondary" hidden></div>
+                  </div>
+                </div>
+              </section>
+            </div>
+            <section class="card plan-map-card nav-map-card">
               <div id="nav-map" class="nav-map" data-i18n-attr="aria-label:navigate.map_label" role="application"></div>
               <div id="nav-drive" class="nav-drive" data-i18n-attr="aria-label:navigate.drive_label" role="application" hidden></div>
               <button id="nav-recenter" type="button" class="btn btn-light border shadow-sm nav-recenter" hidden><i class="bi bi-crosshair" aria-hidden="true"></i> <span data-i18n="navigate.recenter"></span></button>
             </section>
-            <div class="row g-2 align-items-center mt-1">
-              <div class="col-12 col-md">
-                <div id="nav-title" class="small text-body-secondary text-truncate"></div>
-                <span id="nav-remaining" class="fw-semibold"></span>
-                <span id="nav-eta" class="text-body-secondary ms-2"></span>
-              </div>
-              <div class="col-12 col-md-auto d-flex flex-wrap align-items-center gap-2">
-                <div class="form-check form-switch mb-0 me-1 nav-auto-switch">
-                  <input class="form-check-input" type="checkbox" role="switch" id="nav-auto" />
-                  <label class="form-check-label small" for="nav-auto" data-i18n="navigate.auto_reroute"></label>
+            <div class="nav-controls">
+              <div id="nav-trip" class="nav-trip">
+                <div class="nav-trip-text">
+                  <div id="nav-title" class="small text-body-secondary text-truncate"></div>
+                  <span id="nav-remaining" class="fw-semibold"></span>
+                  <span id="nav-eta" class="text-body-secondary"></span>
                 </div>
-                <button type="button" class="btn btn-outline-secondary" data-bs-toggle="offcanvas" data-bs-target="#nav-steps-panel" aria-controls="nav-steps-panel"><i class="bi bi-list-ol" aria-hidden="true"></i> <span data-i18n="navigate.steps"></span></button>
-                <button id="nav-view" type="button" class="btn btn-outline-secondary" aria-pressed="false"><i class="bi bi-badge-3d" aria-hidden="true"></i></button>
-                <button id="nav-orient" type="button" class="btn btn-outline-secondary" aria-pressed="false"><i class="bi bi-compass" aria-hidden="true"></i></button>
-                <button id="nav-mute" type="button" class="btn btn-outline-secondary" aria-pressed="false"><i class="bi bi-volume-up-fill" aria-hidden="true"></i></button>
-                <button id="nav-fullscreen" type="button" class="btn btn-outline-secondary"><i class="bi bi-fullscreen" aria-hidden="true"></i></button>
-                <button id="nav-offline" type="button" class="btn btn-outline-secondary" data-i18n-attr="title:offline.download,aria-label:offline.download"><i class="bi bi-cloud-download" aria-hidden="true"></i></button>
+                <button type="button" class="btn btn-outline-secondary" data-bs-toggle="offcanvas" data-bs-target="#nav-steps-panel" aria-controls="nav-steps-panel" data-i18n-attr="title:navigate.steps,aria-label:navigate.steps"><i class="bi bi-list-ol" aria-hidden="true"></i> <span class="nav-trip-label" data-i18n="navigate.steps"></span></button>
                 <button id="nav-stop" type="button" class="btn btn-danger"><i class="bi bi-stop-circle" aria-hidden="true"></i> <span data-i18n="navigate.stop"></span></button>
+              </div>
+              <div id="nav-tools" class="nav-tools">
+                <button id="nav-orient" type="button" class="btn btn-outline-secondary" aria-pressed="false">
+                  <svg id="nav-needle" class="nav-needle" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 1 L14 10 L6 10 Z" fill="#dc3545"/><path d="M10 19 L14 10 L6 10 Z" fill="currentColor"/></svg>
+                  <i class="bi bi-lock-fill nav-orient-lock" aria-hidden="true"></i>
+                </button>
+                <button id="nav-view" type="button" class="btn btn-outline-secondary" aria-pressed="false"><i class="bi bi-badge-3d" aria-hidden="true"></i></button>
+                <button id="nav-mute" type="button" class="btn btn-outline-secondary" aria-pressed="false"><i class="bi bi-volume-up-fill" aria-hidden="true"></i></button>
+                <div class="dropdown">
+                  <button id="nav-options" type="button" class="btn btn-outline-secondary" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" data-i18n-attr="title:navigate.options,aria-label:navigate.options"><i class="bi bi-sliders" aria-hidden="true"></i></button>
+                  <div class="dropdown-menu dropdown-menu-end p-3 shadow nav-options-menu" aria-labelledby="nav-options">
+                    <fieldset class="mb-3">
+                      <legend class="fs-6 fw-semibold mb-1" data-i18n="navigate.orient_heading"></legend>
+                      <div class="form-check"><input class="form-check-input" type="radio" name="nav-orient-mode" id="nav-orient-heading" value="heading" /><label class="form-check-label" for="nav-orient-heading" data-i18n="navigate.heading_up"></label></div>
+                      <div class="form-check"><input class="form-check-input" type="radio" name="nav-orient-mode" id="nav-orient-north" value="north" /><label class="form-check-label" for="nav-orient-north" data-i18n="navigate.north_up"></label></div>
+                    </fieldset>
+                    <fieldset>
+                      <legend class="fs-6 fw-semibold mb-1" data-i18n="navigate.return_heading"></legend>
+                      <div class="form-check"><input class="form-check-input" type="radio" name="nav-return" id="nav-return-recenter" value="recenter" /><label class="form-check-label" for="nav-return-recenter" data-i18n="navigate.return_recenter"></label></div>
+                      <div class="form-check"><input class="form-check-input" type="radio" name="nav-return" id="nav-return-auto" value="auto" /><label class="form-check-label" for="nav-return-auto" data-i18n="navigate.return_auto"></label></div>
+                      <div class="form-check mb-0"><input class="form-check-input" type="radio" name="nav-return" id="nav-return-follow" value="follow" /><label class="form-check-label" for="nav-return-follow" data-i18n="navigate.return_follow"></label></div>
+                      <div class="small text-body-secondary" data-i18n="navigate.return_follow_help"></div>
+                    </fieldset>
+                    <div class="form-check form-switch mt-3 mb-0 nav-auto-switch">
+                      <input class="form-check-input" type="checkbox" role="switch" id="nav-auto" />
+                      <label class="form-check-label" for="nav-auto" data-i18n="navigate.auto_reroute"></label>
+                    </div>
+                  </div>
+                </div>
+                <button id="nav-offline" type="button" class="btn btn-outline-secondary" data-i18n-attr="title:offline.download,aria-label:offline.download"><i class="bi bi-cloud-download" aria-hidden="true"></i></button>
+                <button id="nav-fullscreen" type="button" class="btn btn-outline-secondary"><i class="bi bi-fullscreen" aria-hidden="true"></i></button>
               </div>
             </div>
           </div>

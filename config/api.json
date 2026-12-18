@@ -2148,6 +2148,16 @@
             ],
             "type": "string"
           },
+          "nav_return": {
+            "default": "recenter",
+            "description": "What navigation does after you move the map by hand. recenter: it stays until you tap Recenter; auto: it returns to the car after 10 seconds; follow: it keeps following the car at the angle you chose.",
+            "enum": [
+              "recenter",
+              "auto",
+              "follow"
+            ],
+            "type": "string"
+          },
           "off_map_engines": {
             "default": true,
             "description": "Off our map, plan with the other engines alone (PlanRoute.off_map=engines).",
@@ -16924,6 +16934,93 @@
         ]
       }
     },
+    "/api/planner/nav-return": {
+      "post": {
+        "description": "Saves nav_return alone; the rest of your planner defaults stay as they are.",
+        "operationId": "post_api_planner_nav_return",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "csrf_token": {
+                    "description": "From GET /api/me. Browser sessions only.",
+                    "type": "string"
+                  },
+                  "nav_return": {
+                    "description": "What navigation does after you move the map by hand. recenter: it stays until you tap Recenter; auto: it returns to the car after 10 seconds; follow: it keeps following the car at the angle you chose.",
+                    "enum": [
+                      "recenter",
+                      "auto",
+                      "follow"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "nav_return"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "prefs": {
+                      "$ref": "#/components/schemas/PlannerPrefs"
+                    },
+                    "saved": {
+                      "description": "False while these are the server's defaults, not your own.",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "prefs",
+                    "saved"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Change what navigation does after you move the map",
+        "tags": [
+          "Planner"
+        ]
+      }
+    },
     "/api/planner/places": {
       "get": {
         "description": "Places you picked from search and the stops of routes you saved or opened, newest first: the stop boxes offer them before a search.",
@@ -17274,6 +17371,18 @@
                     "enum": [
                       "public",
                       "self"
+                    ],
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "nav_return": {
+                    "description": "What navigation does after you move the map by hand. recenter: it stays until you tap Recenter; auto: it returns to the car after 10 seconds; follow: it keeps following the car at the angle you chose.",
+                    "enum": [
+                      "recenter",
+                      "auto",
+                      "follow"
                     ],
                     "type": [
                       "string",
