@@ -6,7 +6,8 @@ two-point trip.
 
 HeiGIT switched api.openrouteservice.org off on 2026-11-24 (it answers 410)
 in favour of api.heigit.org/openrouteservice; the same keys work there. A
-config.yaml still naming the old address is sent to the new one."""
+config.yaml still naming the old address is sent to the new one. The new one
+answers 406 unless Accept names GeoJSON."""
 from __future__ import annotations
 
 import urllib.parse
@@ -34,7 +35,7 @@ def fetch(points: Points, ask: Ask | bool, key: str, url: str, timeout: float) -
         body["alternative_routes"] = {"target_count": 3, "share_factor": 0.6, "weight_factor": 1.6}
     try:
         answer = request_json(base_url(url) + "/v2/directions/driving-car/geojson", body=body,
-                              headers={"Authorization": key}, timeout=timeout)
+                              headers={"Authorization": key, "Accept": "application/geo+json"}, timeout=timeout)
     except ProviderError as error:
         if str(error).startswith("HTTP 410"):
             raise ProviderError(f"HTTP 410: this address is gone; set providers.ors_url to {NEW_BASE}") from None

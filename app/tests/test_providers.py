@@ -67,7 +67,7 @@ class AnswersTest(unittest.TestCase):
         feature = {"geometry": {"coordinates": [[-120.2, 38.5], [-120.95, 40.7]]}, "properties": {"summary": {"duration": 620, "distance": 12100}}}
         found, asked = self.fetch(ors, {"features": [feature]})
         self.check(found, 620, 12100)
-        self.assertEqual(asked.call_args.kwargs["headers"], {"Authorization": "k" * 20})
+        self.assertEqual(asked.call_args.kwargs["headers"], {"Authorization": "k" * 20, "Accept": "application/geo+json"})
         self.assertEqual(asked.call_args.kwargs["body"]["options"]["avoid_features"], ["highways", "tollways"])
 
     def test_openrouteservice_old_address(self) -> None:
