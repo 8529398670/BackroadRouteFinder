@@ -1,6 +1,9 @@
-"""Place search: a typed address or place name -> points, by asking a
-Nominatim server (routing.geocoder_url) from this server, never from the
-browser, so the page's Content-Security-Policy stays `connect-src 'self'`.
+"""Place search: a typed address or place name -> points, by asking Google
+(search_google, for whoever has a key for it) or a Nominatim server (search,
+routing.geocoder_url) from this server, never from the browser, so the page's
+Content-Security-Policy stays `connect-src 'self'` and the key stays here.
+
+Google's answers are not kept: its terms forbid storing names and addresses.
 
 The public Nominatim's usage policy asks for at most one request a second, an
 identifying User-Agent and caching, so all three are here: one lock spaces
@@ -18,11 +21,15 @@ from collections import OrderedDict
 from dataclasses import dataclass
 
 from app.routing.files import USER_AGENT
+from app.routing.providers.base import ProviderError, request_json
 
 MIN_INTERVAL = 1.05
 CACHE_SIZE = 500
 CACHE_SECONDS = 24 * 3600
 TIMEOUT = 10
+
+GOOGLE_URL = "https://places.googleapis.com/v1/places:searchText"
+GOOGLE_FIELDS = "places.displayName,places.formattedAddress,places.location"
 
 
 class GeocodeError(Exception):
@@ -75,3 +82,34 @@ def search(base_url: str, query: str, bbox: list[float], limit: int = 6, lang: s
         while len(_cache) > CACHE_SIZE:
             _cache.popitem(last=False)
         return places
+
+
+def search_google(key: str, query: str, bbox: list[float], limit: int = 6, lang: str = "") -> list[Place]:
+    """Google's Places API (New), Text Search. bbox as for search()."""
+    body: dict[str, object] = {"textQuery": query.strip(), "pageSize": limit}
+    if lang:
+        body["languageCode"] = lang
+    if len(bbox) == 4:
+        # Only a preference: places outside the box are found too. A map
+        # zoomed far out can show more than one world.
+        south, north = (max(-90.0, min(90.0, v)) for v in (bbox[0], bbox[2]))
+        west, east = (max(-180.0, min(180.0, v)) for v in (bbox[1], bbox[3]))
+        if south < north and west < east:
+            body["locationBias"] = {"rectangle": {"low": {"latitude": south, "longitude": west},
+                                                  "high": {"latitude": north, "longitude": east}}}
+    try:
+        answer = request_json(GOOGLE_URL, body=body, headers={"X-Goog-Api-Key": key, "X-Goog-FieldMask": GOOGLE_FIELDS}, timeout=TIMEOUT)
+    except ProviderError as error:
+        raise GeocodeError(f"Google place search failed: {error}") from None
+    places = []
+    for row in (answer.get("places") if isinstance(answer, dict) else None) or []:
+        try:
+            name = str((row.get("displayName") or {}).get("text") or "")
+            address = str(row.get("formattedAddress") or "")
+            # A street address is named by its own beginning.
+            label = address if address.casefold().startswith(name.casefold()) else ", ".join(part for part in (name, address) if part)
+            if label:
+                places.append(Place(name=label, lat=float(row["location"]["latitude"]), lon=float(row["location"]["longitude"])))
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+    return places

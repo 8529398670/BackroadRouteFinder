@@ -2140,11 +2140,13 @@
             "type": "string"
           },
           "map_source": {
-            "default": "public",
-            "description": "public: the map from OpenStreetMap's and OpenFreeMap's tile servers; self: the map from this server's own tiles, when the owner has cut them (/tiles/tiles.json).",
+            "default": "google",
+            "description": "google: Google's map in the planner and Google's place search, for whoever has a Google key (their own or the shared one), and the open map otherwise; open: the map from OpenStreetMap's and OpenFreeMap's tile servers; self: the map from this server's own tiles, when the owner has cut them (/tiles/tiles.json); public: the name of the default before Google's map, read as google.",
             "enum": [
-              "public",
-              "self"
+              "google",
+              "open",
+              "self",
+              "public"
             ],
             "type": "string"
           },
@@ -11008,7 +11010,7 @@
     },
     "/api/geocode": {
       "get": {
-        "description": "Addresses and places matching q, anywhere, those in the map in view (near) first. Asked of routing.geocoder_url by the server, at most once a second for everyone together; 404 while place search is off.",
+        "description": "Addresses and places matching q, anywhere, those in the map in view (near) first. The server asks Google when you have a Google key (your own or the shared one) and have not picked another map (map_source); otherwise, or when Google refuses or finds nothing, routing.geocoder_url, at most once a second for everyone together. 404 while place search is off.",
         "operationId": "get_api_geocode",
         "parameters": [
           {
@@ -11051,6 +11053,15 @@
                         "$ref": "#/components/schemas/Place"
                       },
                       "type": "array"
+                    },
+                    "source": {
+                      "default": "open",
+                      "description": "Who answered: Google, whose name then has to be shown with the places, or routing.geocoder_url.",
+                      "enum": [
+                        "google",
+                        "open"
+                      ],
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -12935,6 +12946,234 @@
         "x-mcp-http": "The browser's own activity reports (track.js), not an action."
       },
       "x-feature": "logs"
+    },
+    "/api/map/google": {
+      "get": {
+        "description": "The planner draws Google's map when it can and you have not picked another (map_source), and the open map otherwise.",
+        "operationId": "get_api_map_google",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "available": {
+                      "description": "Whether Google's map can be drawn for you: there is a key for it, and Google lets that key have the Map Tiles API.",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "available"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Whether Google's map is available",
+        "tags": [
+          "Planner"
+        ]
+      }
+    },
+    "/api/map/google/credit": {
+      "get": {
+        "description": "The copyright line for the part of Google's map in view, which has to be shown with it.",
+        "operationId": "get_api_map_google_credit",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "zoom",
+            "schema": {
+              "maximum": 22,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "south",
+            "schema": {
+              "default": -90.0,
+              "maximum": 90,
+              "minimum": -90,
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "west",
+            "schema": {
+              "default": -180.0,
+              "maximum": 180,
+              "minimum": -180,
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "north",
+            "schema": {
+              "default": 90.0,
+              "maximum": 90,
+              "minimum": -90,
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "east",
+            "schema": {
+              "default": 180.0,
+              "maximum": 180,
+              "minimum": -180,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "credit": {
+                      "description": "Empty when Google did not say.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "credit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Whose data Google's map shows",
+        "tags": [
+          "Planner"
+        ]
+      }
+    },
+    "/api/map/google/tiles/{z}/{x}/{y}": {
+      "get": {
+        "description": "Fetched from Google by the server with your key or the shared one, and never stored there.",
+        "operationId": "get_api_map_google_tiles_z_x_y",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "z",
+            "required": true,
+            "schema": {
+              "maximum": 22,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "x",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "y",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The tile"
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "One tile of Google's map",
+        "tags": [
+          "Planner"
+        ]
+      }
     },
     "/api/me": {
       "get": {
@@ -16850,7 +17089,7 @@
     },
     "/api/planner/map-source": {
       "post": {
-        "description": "Saves map_source alone: the public map servers, or this server's own map tiles. The rest of your planner defaults stay as they are.",
+        "description": "Saves map_source alone: Google's map, the open map, or this server's own map tiles. The rest of your planner defaults stay as they are.",
         "operationId": "post_api_planner_map_source",
         "requestBody": {
           "content": {
@@ -16863,10 +17102,12 @@
                     "type": "string"
                   },
                   "map_source": {
-                    "description": "public: the map from OpenStreetMap's and OpenFreeMap's tile servers; self: the map from this server's own tiles, when the owner has cut them (/tiles/tiles.json).",
+                    "description": "google: Google's map in the planner and Google's place search, for whoever has a Google key (their own or the shared one), and the open map otherwise; open: the map from OpenStreetMap's and OpenFreeMap's tile servers; self: the map from this server's own tiles, when the owner has cut them (/tiles/tiles.json); public: the name of the default before Google's map, read as google.",
                     "enum": [
-                      "public",
-                      "self"
+                      "google",
+                      "open",
+                      "self",
+                      "public"
                     ],
                     "type": "string"
                   }
@@ -17367,10 +17608,12 @@
                     ]
                   },
                   "map_source": {
-                    "description": "public: the map from OpenStreetMap's and OpenFreeMap's tile servers; self: the map from this server's own tiles, when the owner has cut them (/tiles/tiles.json).",
+                    "description": "google: Google's map in the planner and Google's place search, for whoever has a Google key (their own or the shared one), and the open map otherwise; open: the map from OpenStreetMap's and OpenFreeMap's tile servers; self: the map from this server's own tiles, when the owner has cut them (/tiles/tiles.json); public: the name of the default before Google's map, read as google.",
                     "enum": [
-                      "public",
-                      "self"
+                      "google",
+                      "open",
+                      "self",
+                      "public"
                     ],
                     "type": [
                       "string",

@@ -891,6 +891,10 @@ body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-ins
 .plan-map-card { overflow: hidden; }
 .plan-map { height: 62vh; min-height: 320px; width: 100%; z-index: 0; }
 .plan-map-picking { cursor: crosshair; }
+/* Google's name and copyright on its map, in the look its terms ask for. */
+.google-credit { padding: 0 .375rem; background: rgba(255, 255, 255, .85); color: #1f1f1f; font: 400 .625rem/1.6 Roboto, Arial, sans-serif; max-width: 90vw; }
+.google-credit-name { font: 400 .75rem/1.4 Roboto, Arial, sans-serif; }
+.google-credit .google-credit-name { margin-right: .375rem; }
 .plan-map-picking .leaflet-grab { cursor: crosshair; }
 /* A dropdown holds a whole panel of controls, so it is wider than a menu and
    never wider than the phone; the long ones scroll inside the window. */

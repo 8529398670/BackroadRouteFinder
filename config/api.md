@@ -4051,6 +4051,9 @@ The disk, and each instance's share
 |---|---|---|---|
 | GET | [`/api/geocode`](#get-apigeocode) | Search for a place | browser session or API key, anyone signed in |
 | POST | [`/api/live/resolve`](#post-apiliveresolve) | Turn a map link into a destination | browser session or API key, anyone signed in |
+| GET | [`/api/map/google`](#get-apimapgoogle) | Whether Google's map is available | browser session only, anyone signed in |
+| GET | [`/api/map/google/credit`](#get-apimapgooglecredit) | Whose data Google's map shows | browser session only, anyone signed in |
+| GET | [`/api/map/google/tiles/{z}/{x}/{y}`](#get-apimapgoogletileszxy) | One tile of Google's map | browser session only, anyone signed in |
 | POST | [`/api/planner/map-labels`](#post-apiplannermap-labels) | Change your map's labels | browser session or API key, anyone signed in |
 | POST | [`/api/planner/map-source`](#post-apiplannermap-source) | Change where your map comes from | browser session or API key, anyone signed in |
 | POST | [`/api/planner/nav-return`](#post-apiplannernav-return) | Change what navigation does after you move the map | browser session or API key, anyone signed in |
@@ -4066,7 +4069,7 @@ The disk, and each instance's share
 
 Search for a place
 
-Addresses and places matching q, anywhere, those in the map in view (near) first. Asked of routing.geocoder_url by the server, at most once a second for everyone together; 404 while place search is off.
+Addresses and places matching q, anywhere, those in the map in view (near) first. The server asks Google when you have a Google key (your own or the shared one) and have not picked another map (map_source); otherwise, or when Google refuses or finds nothing, routing.geocoder_url, at most once a second for everyone together. 404 while place search is off.
 
 |  |  |
 |---|---|
@@ -4086,6 +4089,7 @@ Addresses and places matching q, anywhere, those in the map in view (near) first
 | Field | Type | Required | Limits | Description |
 |---|---|---|---|---|
 | `places` | array of [`Place`](#place) | yes |  |  |
+| `source` | string | no | one of `google`, `open`; default `open` | Who answered: Google, whose name then has to be shown with the places, or routing.geocoder_url. |
 
 ### POST /api/live/resolve
 
@@ -4112,6 +4116,73 @@ Finds the point a Google Maps or Apple Maps link (or shared text with one in it)
 | `label` | string | yes |  | The place's name where the link or place search gave one; empty otherwise. |
 | `lat` | number | yes |  |  |
 | `lon` | number | yes |  |  |
+
+### GET /api/map/google
+
+Whether Google's map is available
+
+The planner draws Google's map when it can and you have not picked another (map_source), and the open map otherwise.
+
+|  |  |
+|---|---|
+| Who may call | browser session only, anyone signed in |
+| Errors | 401, 403, 429, 503 |
+
+**Reply 200**: Success
+
+| Field | Type | Required | Limits | Description |
+|---|---|---|---|---|
+| `available` | boolean | yes |  | Whether Google's map can be drawn for you: there is a key for it, and Google lets that key have the Map Tiles API. |
+
+### GET /api/map/google/credit
+
+Whose data Google's map shows
+
+The copyright line for the part of Google's map in view, which has to be shown with it.
+
+|  |  |
+|---|---|
+| Who may call | browser session only, anyone signed in |
+| Errors | 400, 401, 403, 429, 503 |
+
+**Parameters**
+
+| Name | In | Type | Required | Limits | Description |
+|---|---|---|---|---|---|
+| `zoom` | query | integer | no | 0 to 22 |  |
+| `south` | query | number | no | -90 to 90; default `-90` |  |
+| `west` | query | number | no | -180 to 180; default `-180` |  |
+| `north` | query | number | no | -90 to 90; default `90` |  |
+| `east` | query | number | no | -180 to 180; default `180` |  |
+
+**Reply 200**: Success
+
+| Field | Type | Required | Limits | Description |
+|---|---|---|---|---|
+| `credit` | string | yes |  | Empty when Google did not say. |
+
+### GET /api/map/google/tiles/{z}/{x}/{y}
+
+One tile of Google's map
+
+Fetched from Google by the server with your key or the shared one, and never stored there.
+
+|  |  |
+|---|---|
+| Who may call | browser session only, anyone signed in |
+| Errors | 400, 401, 403, 404, 409, 429, 503 |
+
+**Parameters**
+
+| Name | In | Type | Required | Limits | Description |
+|---|---|---|---|---|---|
+| `z` | path | integer | yes | 0 to 22 |  |
+| `x` | path | integer | yes | at least 0 |  |
+| `y` | path | integer | yes | at least 0 |  |
+
+**Reply 200**: The tile
+
+Text, as `image/png`.
 
 ### POST /api/planner/map-labels
 
@@ -4142,7 +4213,7 @@ Saves map_labels alone; the rest of your planner defaults stay as they are (the 
 
 Change where your map comes from
 
-Saves map_source alone: the public map servers, or this server's own map tiles. The rest of your planner defaults stay as they are.
+Saves map_source alone: Google's map, the open map, or this server's own map tiles. The rest of your planner defaults stay as they are.
 
 |  |  |
 |---|---|
@@ -4154,7 +4225,7 @@ Saves map_source alone: the public map servers, or this server's own map tiles. 
 | Field | Type | Required | Limits | Description |
 |---|---|---|---|---|
 | `csrf_token` | string | no |  | From GET /api/me. Browser sessions only. |
-| `map_source` | string | yes | one of `public`, `self` | public: the map from OpenStreetMap's and OpenFreeMap's tile servers; self: the map from this server's own tiles, when the owner has cut them (/tiles/tiles.json). |
+| `map_source` | string | yes | one of `google`, `open`, `self`, `public` | google: Google's map in the planner and Google's place search, for whoever has a Google key (their own or the shared one), and the open map otherwise; open: the map from OpenStreetMap's and OpenFreeMap's tile servers; self: the map from this server's own tiles, when the owner has cut them (/tiles/tiles.json); public: the name of the default before Google's map, read as google. |
 
 **Reply 200**: Success
 
@@ -4296,7 +4367,7 @@ Save how the planner opens for you. Send the whole set; a loop setting or road_f
 | `loop_reuse` | number or null | no | 1 to 10 |  |
 | `loop_unit` | string or null | no | one of `mi`, `min` |  |
 | `map_labels` | string or null | no | one of `local`, `english` | local: names as OpenStreetMap's map prints them; english: Latin/English names above the local ones, and place search in English. |
-| `map_source` | string or null | no | one of `public`, `self` | public: the map from OpenStreetMap's and OpenFreeMap's tile servers; self: the map from this server's own tiles, when the owner has cut them (/tiles/tiles.json). |
+| `map_source` | string or null | no | one of `google`, `open`, `self`, `public` | google: Google's map in the planner and Google's place search, for whoever has a Google key (their own or the shared one), and the open map otherwise; open: the map from OpenStreetMap's and OpenFreeMap's tile servers; self: the map from this server's own tiles, when the owner has cut them (/tiles/tiles.json); public: the name of the default before Google's map, read as google. |
 | `nav_return` | string or null | no | one of `recenter`, `auto`, `follow` | What navigation does after you move the map by hand. recenter: it stays until you tap Recenter; auto: it returns to the car after 10 seconds; follow: it keeps following the car at the angle you chose. |
 | `off_map_engines` | boolean | no | default `true` |  |
 | `penalty` | number | yes | 1 to 100 | How many times over a minute on a main road counts. 1 is the plain fastest route. |
@@ -5335,7 +5406,7 @@ One of these:
 | `loop_reuse` | number | no | 1 to 10; default `3` |  |
 | `loop_unit` | string | no | one of `mi`, `min`; default `mi` |  |
 | `map_labels` | string | no | one of `local`, `english`; default `local` | local: names as OpenStreetMap's map prints them; english: Latin/English names above the local ones, and place search in English. |
-| `map_source` | string | no | one of `public`, `self`; default `public` | public: the map from OpenStreetMap's and OpenFreeMap's tile servers; self: the map from this server's own tiles, when the owner has cut them (/tiles/tiles.json). |
+| `map_source` | string | no | one of `google`, `open`, `self`, `public`; default `google` | google: Google's map in the planner and Google's place search, for whoever has a Google key (their own or the shared one), and the open map otherwise; open: the map from OpenStreetMap's and OpenFreeMap's tile servers; self: the map from this server's own tiles, when the owner has cut them (/tiles/tiles.json); public: the name of the default before Google's map, read as google. |
 | `nav_return` | string | no | one of `recenter`, `auto`, `follow`; default `recenter` | What navigation does after you move the map by hand. recenter: it stays until you tap Recenter; auto: it returns to the car after 10 seconds; follow: it keeps following the car at the angle you chose. |
 | `off_map_engines` | boolean | no | default `true` | Off our map, plan with the other engines alone (PlanRoute.off_map=engines). |
 | `penalty` | number | no | 1 to 100; default `8` | How many times over a minute on a main road counts. 1 is the plain fastest route. |

@@ -247,11 +247,12 @@ const LiveNav = {
       return;
     }
     let places = [];
+    let source = "";
     try {
       const fix = Gps.last;
       const near = fix ? "&near=" + [ fix.lat - 1 , fix.lon - 1 , fix.lat + 1 , fix.lon + 1 ].map( ( v ) => v.toFixed( 4 ) ).join( "," ) : "";
       const lang = Planner.mapLabels === "english" ? "&lang=en" : "";
-      places = ( await Api.request( "/api/geocode?q=" + encodeURIComponent( query ) + near + lang ) ).places;
+      ( { places , source } = await Api.request( "/api/geocode?q=" + encodeURIComponent( query ) + near + lang ) );
     } catch ( error ) {
       App.showError( Format.fill( "live.search_failed" , { message: error.message } ) );
       return;
@@ -263,6 +264,7 @@ const LiveNav = {
     }
     const rows = [ ...recent.map( ( place ) => row( place , true ) ) , ...places.map( ( place ) => row( place , false ) ) ];
     if ( !rows.length ) rows.push( Dom.el( "div" , { class: "list-group-item small text-body-secondary" , text: I18n.get( "plan.search_none" ) } ) );
+    if ( source === "google" && places.length ) rows.push( Planner.googleRow() );
     Dom.swap( menu , ...rows );
     Dom.show( menu , true );
   },

@@ -5,7 +5,8 @@
 // The map is the one the person sees: OpenFreeMap's vector map (Basemap's
 // "english") on the public map servers, the only public one whose terms allow
 // fetching ahead, or this server's own tiles when they picked those
-// (Basemap.source "self"; no third party's limits, one zoom deeper). Each
+// (Basemap.source "self"; no third party's limits, one zoom deeper). Never
+// Google's, whose terms forbid it: with that on screen it is OpenFreeMap's. Each
 // download remembers which (record.source; none means public), and Navigate
 // switches to it by itself when the phone goes offline (Basemap.watchOffline). Which tiles a route
 // needs is offline_tiles.js. Each download asks how wide a strip and how much

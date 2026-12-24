@@ -38,11 +38,17 @@ Building streams too: node locations go through an on-disk osmium index, and the
 
 A map from before this format (`<region>.npz`) is converted the first time the server starts, or by hand with `scripts/run.sh manage convert-graph`. The Docker image has osmium compiled in (a build stage of its own in `docker/Dockerfile`), so the Map data screen works there too.
 
+### Google's map and place search
+
+Whoever has a Google key, their own or the owner's shared one (Settings), gets Google's map in the planner and Google's place search by default. The key's Cloud project needs the **Map Tiles API** and **Places API (New)** switched on beside the Routes API. This server asks Google, so the key never reaches a browser, and nothing of Google's is stored here (`app/routing/google_tiles.py`, `app/routes/google_map.py`, `app/routing/geocode.py`). Without a key, or when Google refuses or finds nothing, the open map and `routing.geocoder_url` stand in. **Map and place search** in the planner's map settings picks another; a choice of *Map from this server* made before Google's map came is kept.
+
+Navigate, Live and offline downloads never draw Google's map: its terms forbid keeping its tiles and limit its use while driving, and those maps turn and tilt.
+
 ### The map from this server (optional)
 
-Everyone sees the public map servers' map by default (OpenStreetMap's tiles, or OpenFreeMap's for English names). Anyone can turn on **Map from this server** in the planner's map settings instead: the same map drawn from this server's own tiles, so the page loads nothing from other sites.
+Without Google's, everyone sees the public map servers' map (OpenStreetMap's tiles, or OpenFreeMap's for English names). Anyone can pick **Map from this server** in the planner's map settings instead: the same map drawn from this server's own tiles, so the page loads nothing from other sites.
 
-The owner's server cuts those tiles when the `pmtiles` command is installed ([go-pmtiles](https://github.com/protomaps/go-pmtiles); `brew install pmtiles` locally, built into the Docker image) and `routing.tiles_enabled` is on. Each downloaded area's tiles are cut out of [Protomaps](https://protomaps.com)' daily planet build, reading only the parts that area needs, after its map is built. Ohio takes about 25 s and 480 MB, the zoomed-out world 45 MB, and the fonts 14 MB, once. The Map data screen shows them and can cut them again or delete them (`scripts/run.sh manage build-tiles --state=ohio` by hand). They live in `<app dir>/mapdata/` beside the maps, outside backups, and are served at `/tiles/`. Until the owner cuts any, the switch says so and stays off.
+The owner's server cuts those tiles when the `pmtiles` command is installed ([go-pmtiles](https://github.com/protomaps/go-pmtiles); `brew install pmtiles` locally, built into the Docker image) and `routing.tiles_enabled` is on. Each downloaded area's tiles are cut out of [Protomaps](https://protomaps.com)' daily planet build, reading only the parts that area needs, after its map is built. Ohio takes about 25 s and 480 MB, the zoomed-out world 45 MB, and the fonts 14 MB, once. The Map data screen shows them and can cut them again or delete them (`scripts/run.sh manage build-tiles --state=ohio` by hand). They live in `<app dir>/mapdata/` beside the maps, outside backups, and are served at `/tiles/`. Until the owner cuts any, it cannot be picked.
 
 Settings are in `config/config.yaml` under `routing:` (region, default penalty, whether secondary roads count as main, place search), editable from the Settings screen.
 
@@ -73,7 +79,7 @@ Beside its own router, the planner can ask other engines (the **Sources** card):
 ## Offline
 
 - **Download for offline** (the cloud button on the planner, on Navigate, or a saved route's menu) keeps the route and the map along it on the phone, so Navigate keeps working with no signal. Each download starts from a 1 km wide strip at street detail, and both can be changed for that download; the dialog estimates the size first.
-- The map is the one on screen: OpenFreeMap's vector map on the public map servers (OpenStreetMap's own tile servers forbid fetching ahead), or this server's own tiles with *Map from this server* on, one zoom deeper and with no third party's limits. With no signal, Navigate switches to it by itself and back when the signal returns.
+- The map kept is OpenFreeMap's vector map (Google's and OpenStreetMap's own tile servers forbid fetching ahead), or this server's own tiles with *Map from this server* picked, one zoom deeper and with no third party's limits. With no signal, Navigate switches to it by itself and back when the signal returns.
 - Opened with no connection, the app shows the *Offline downloads* list and Navigate only. Rerouting needs a connection; until it is back, Navigate says so and carries on along the route.
 - Downloads live in the browser's storage (the service worker `static/sw.js` and IndexedDB). The browser may clear them when space runs low unless the app is added to the home screen. Signing out deletes them.
 

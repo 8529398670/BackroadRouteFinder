@@ -152,7 +152,8 @@ const Planner = {
     Dom.get( "plan-compare" ).addEventListener( "change" , ( event ) => this.setOption( "compare_fastest" , event.target.checked ) );
     Dom.get( "plan-off-map" ).addEventListener( "change" , ( event ) => this.setOption( "off_map_engines" , event.target.checked ) );
     Dom.get( "plan-map-labels" ).addEventListener( "change" , ( event ) => this.setMapLabels( event.target.checked ? "english" : "local" ) );
-    Dom.get( "plan-map-source" ).addEventListener( "change" , ( event ) => this.setMapSource( event.target.checked ? "self" : "public" ) );
+    Basemap.listen( () => this.renderNoGoogle() );
+    Dom.get( "plan-map-source" ).addEventListener( "change" , ( event ) => this.setMapSource( event.target.value ) );
     Dom.get( "plan-penalty" ).addEventListener( "input" , ( event ) => this.setOption( "penalty" , Number( event.target.value ) , "penalty" ) );
     Dom.all( "#plan-presets [data-penalty]" ).forEach( ( button ) => {
       button.addEventListener( "click" , () => this.setOption( "penalty" , Number( button.getAttribute( "data-penalty" ) ) ) );
@@ -187,9 +188,8 @@ const Planner = {
     if ( !this.viewOnly() ) Navigate.keepReturnMode( prefs.prefs.nav_return );
     Dom.get( "plan-map-labels" ).checked = this.mapLabels === "english";
     Basemap.set( this.mapLabels );
-    this.mapSource = prefs.prefs.map_source || "public";
-    Basemap.setSource( this.mapSource );
-    this.renderMapSource();
+    this.mapSource = prefs.prefs.map_source || "google";
+    Basemap.setSource( this.mapSource ).then( () => this.renderMapSource() );
     this.showStatus();
     RouteMap.showArea( status.bbox );
     this.renderStops();
@@ -206,6 +206,8 @@ const Planner = {
       return;
     }
     this.renderOptions();
+    if ( this.mapSource === "google" ) await Basemap.checkGoogle();
+    this.renderMapSource();
   },
 
   // --- the map's state ------------------------------------------------------
@@ -881,7 +883,7 @@ const Planner = {
       Dom.show( menu , true );
       return;
     }
-    let places;
+    let places , source;
     try {
       // Places in the map's view come first; the rest of the world still answers.
       let near = "";
@@ -890,7 +892,7 @@ const Planner = {
         near = "&near=" + [ view.getSouth() , view.getWest() , view.getNorth() , view.getEast() ].map( ( v ) => v.toFixed( 4 ) ).join( "," );
       }
       const lang = this.mapLabels === "english" ? "&lang=en" : "";
-      places = ( await Api.request( "/api/geocode?q=" + encodeURIComponent( query ) + near + lang ) ).places;
+      ( { places , source } = await Api.request( "/api/geocode?q=" + encodeURIComponent( query ) + near + lang ) );
     } catch ( error ) {
       if ( input.value.trim() !== query ) return;
       if ( recent.length ) Dom.swap( menu , ...this.recentRows( index , menu , recent ) );
@@ -904,8 +906,14 @@ const Planner = {
       mine.name === place.name || this.metres( mine.lat , mine.lon , place.lat , place.lon ) < 50 ) );
     const rows = [ ...this.recentRows( index , menu , recent ) , ...fresh.map( ( place ) => this.placeRow( index , menu , place , false ) ) ];
     if ( !rows.length ) rows.push( Dom.el( "div" , { class: "list-group-item small text-body-secondary" , text: I18n.get( "plan.search_none" ) } ) );
+    if ( source === "google" && fresh.length ) rows.push( this.googleRow() );
     Dom.swap( menu , ...rows );
     Dom.show( menu , true );
+  },
+
+  // Google's name has to stand with the places it found.
+  googleRow() {
+    return Dom.el( "div" , { class: "list-group-item py-1 google-credit-name" , text: I18n.get( "plan.google_maps" ) } );
   },
 
   showHint() {
@@ -1164,19 +1172,25 @@ const Planner = {
     }
   },
 
-  // The map from this server: offered once the owner has cut tiles; a person
-  // who picked it before then keeps the choice and sees the public map.
+  // Google's map needs a key and this server's needs tiles the owner has cut.
+  // A person who picked one that is not there keeps the choice and sees the
+  // open map, with a line saying why.
   async renderMapSource() {
-    const box = Dom.get( "plan-map-source" );
-    box.checked = this.mapSource === "self";
+    const select = Dom.get( "plan-map-source" );
+    select.value = this.mapSource;
     const info = await Basemap.checkSelf();
-    box.disabled = !info && this.mapSource !== "self";
+    select.querySelector( "option[value=self]" ).disabled = !info && this.mapSource !== "self";
     Dom.show( Dom.get( "plan-map-source-none" ) , !info );
+    this.renderNoGoogle();
+  },
+
+  renderNoGoogle() {
+    Dom.show( Dom.get( "plan-map-source-no-google" ) , this.mapSource === "google" && Basemap.settled && !Basemap.googleReady );
   },
 
   async setMapSource( source ) {
     this.mapSource = source;
-    Basemap.setSource( source );
+    await Basemap.setSource( source );
     if ( this.viewOnly() ) {
       this.renderMapSource();
       return;
@@ -1196,7 +1210,7 @@ const Planner = {
       compare_fastest: options.compare_fastest , sources: options.sources , combine: options.combine || "best",
       alternatives: options.alternatives || 1, off_map_engines: options.off_map_engines !== false,
       loop_radius: options.loop.radius , loop_unit: options.loop.unit , loop_points: options.loop.points , loop_reuse: options.loop.reuse,
-      map_labels: this.mapLabels || "local", map_source: this.mapSource || "public",
+      map_labels: this.mapLabels || "local", map_source: this.mapSource || "google",
       nav_return: Navigate.returnMode(),
     } );
     Dom.toast( I18n.get( "plan.prefs_saved" ) , "ok" );

@@ -1,4 +1,5 @@
-// The picture under every map (the planner's, Navigate's): one of two.
+// The picture under every map (the planner's, Navigate's). Without Google's,
+// one of two:
 //
 // - "local": OpenStreetMap's own raster tiles, names in the local script only.
 // - "english": OpenFreeMap's vector tiles drawn in the browser by MapLibre
@@ -21,7 +22,15 @@
 // MapLibre is about 1.4 MB, so it is loaded only the first time it is needed.
 //
 // Where the picture comes from is the user's too (PlannerPrefs.map_source):
-// "public" is the two above; "self" is this server's own map tiles
+// "google", the default, is Google's map (GoogleLayer below) for whoever has a
+// Google key, fetched by this server so the key stays there
+// (app/routes/google_map.py). It is drawn on the maps added with
+// { google: true }, the planner's: Navigate turns and tilts its map, which
+// would turn a picture's names with it, has to work from a download, which
+// Google's terms do not allow, and those terms keep Google's map out of
+// driving guidance. With no key, no signal, or once Google's tiles fail, the
+// public map stands in.
+// "open" ("public" in here) is the two above; "self" is this server's own map tiles
 // (app/routes/tiles.py), Protomaps' vector tiles drawn by MapLibre with
 // Protomaps' style (static/vendor/protomaps/basemaps.js), for both label
 // choices, so nothing comes from another site. "self" is offered only once
@@ -30,6 +39,14 @@
 const Basemap = {
   labels: "local",
   source: "public",
+  // What the person picked: "google", "public" or "self".
+  choice: "public",
+  googleReady: false,
+  googleErrors: [],
+  // Maps that may show Google's wait for the choice, so they do not load
+  // another map's tiles first; no longer than SETTLE_MS.
+  settled: false,
+  SETTLE_MS: 4000,
   override: null,
   // Navigating an offline download: the source its tiles were kept from.
   offlineSource: null,
@@ -48,7 +65,10 @@ const Basemap = {
   watching: false,
   errors: [],
 
-  effective() {
+  // entry: one of this.maps; without it, the picture for a map that never
+  // shows Google's (a download, the drive view).
+  effective( entry ) {
+    if ( entry && entry.google && this.choice === "google" && this.googleReady && !this.override ) return { labels: "local" , source: "google" };
     const source = ( this.override && this.offlineSource ) || this.source;
     return {
       labels: this.override || this.labels,
@@ -71,11 +91,47 @@ const Basemap = {
     return this.selfChecked;
   },
 
-  setSource( source ) {
-    const want = source === "self" ? "self" : "public";
-    if ( want === this.source ) return;
-    this.source = want;
-    if ( want === "self" ) this.checkSelf();
+  // Whether Google's map can be drawn for this person. Asked again when a key
+  // was added or removed, and when the signal comes back. Plain fetch, as a
+  // shared route's page has no session.
+  async checkGoogle() {
+    let ready = false;
+    try {
+      const response = await fetch( "/api/map/google" , { credentials: "same-origin" , cache: "no-store" } );
+      ready = response.ok && ( await response.json() ).available === true;
+    } catch ( error ) { /* no signal */ }
+    this.googleErrors = [];
+    this.setGoogleReady( ready );
+    return ready;
+  },
+
+  setGoogleReady( ready ) {
+    if ( ready === this.googleReady ) return;
+    this.googleReady = ready;
+    this.changed();
+  },
+
+  // One lost tile is nothing; several in a row and the public map stands in.
+  googleFailed() {
+    const now = Date.now();
+    this.googleErrors = this.googleErrors.filter( ( at ) => now - at < this.ERROR_WINDOW_MS ).concat( now );
+    if ( this.googleErrors.length >= this.ERROR_LIMIT ) this.setGoogleReady( false );
+  },
+
+  // source: PlannerPrefs.map_source.
+  async setSource( source ) {
+    this.choice = source === "google" || source === "self" ? source : "public";
+    this.source = this.choice === "self" ? "self" : "public";
+    if ( this.source === "self" ) this.checkSelf();
+    if ( this.choice === "google" ) {
+      if ( !this.googleWatched ) {
+        this.googleWatched = true;
+        window.addEventListener( "offline" , () => this.setGoogleReady( false ) );
+        window.addEventListener( "online" , () => { if ( this.choice === "google" ) this.checkGoogle(); } );
+      }
+      await this.checkGoogle();
+    }
+    this.settled = true;
     this.changed();
   },
 
@@ -124,9 +180,14 @@ const Basemap = {
   },
 
   // Put the current picture under map; it follows later Basemap.set calls.
-  add( map ) {
-    const entry = { map: map , layer: null , shown: null };
+  // options.google: it may be Google's.
+  add( map , options ) {
+    const entry = { map: map , layer: null , shown: null , google: Boolean( options && options.google ) };
     this.maps.push( entry );
+    if ( entry.google && !this.settled ) {
+      window.setTimeout( () => { this.settled = true; this.apply( entry ); } , this.SETTLE_MS );
+      return;
+    }
     this.apply( entry );
   },
 
@@ -187,18 +248,22 @@ const Basemap = {
   },
 
   async apply( entry ) {
-    const want = this.effective();
+    if ( entry.google && !this.settled ) return;
+    const want = this.effective( entry );
     const key = want.source + ":" + want.labels;
     if ( entry.shown === key ) return;
     let layer;
-    if ( want.source === "self" || want.labels === "english" ) {
+    if ( want.source === "google" ) {
+      layer = this.googleLayer();
+      layer.on( "tileerror" , () => this.googleFailed() );
+    } else if ( want.source === "self" || want.labels === "english" ) {
       try {
         await this.loadMapLibre();
       } catch ( error ) {
         App.showError( I18n.get( "plan.map_labels_failed" ) );
         return;
       }
-      const now = this.effective();
+      const now = this.effective( entry );
       if ( now.source + ":" + now.labels !== key ) return;
       layer = want.source === "self"
         ? new this.VectorLayer( { style: this.selfStyle( want.labels ) , attribution: I18n.get( "plan.map_attribution_self" ) } )
@@ -228,6 +293,51 @@ const Basemap = {
     layer.addTo( entry.map );
     // Below the routes and pins, which live in their own layer groups.
     if ( layer.bringToBack ) layer.bringToBack();
+  },
+
+  // Google's tiles through this server, with Google's name and the copyright
+  // of the part in view on the map, as its terms ask.
+  googleLayer() {
+    if ( !this.GoogleLayer ) this.GoogleLayer = L.TileLayer.extend( {
+      onAdd( map ) {
+        L.TileLayer.prototype.onAdd.call( this , map );
+        this.credit = L.control( { position: "bottomright" } );
+        this.credit.onAdd = () => {
+          this.creditText = Dom.el( "span" );
+          return Dom.el( "div" , { class: "google-credit" , children: [ Dom.el( "span" , { class: "google-credit-name" , text: I18n.get( "plan.google_maps" ) } ) , this.creditText ] } );
+        };
+        this.credit.addTo( map );
+        map.on( "moveend" , this.paintCredit , this );
+        this.paintCredit();
+      },
+
+      onRemove( map ) {
+        map.off( "moveend" , this.paintCredit , this );
+        window.clearTimeout( this.creditTimer );
+        this.credit.remove();
+        L.TileLayer.prototype.onRemove.call( this , map );
+      },
+
+      // Once the map rests: a drag or a zoom ends in several moves.
+      paintCredit() {
+        window.clearTimeout( this.creditTimer );
+        this.creditTimer = window.setTimeout( async () => {
+          const map = this._map;
+          if ( !map || !map.getSize().x ) return;
+          const view = map.getBounds();
+          const within = ( value , most ) => Math.max( -most , Math.min( most , value ) ).toFixed( 4 );
+          const asked = this.creditAsked = {};
+          try {
+            const { credit } = await Api.request( "/api/map/google/credit?" + new URLSearchParams( {
+              zoom: Math.max( 0 , Math.min( 22 , Math.round( map.getZoom() ) ) ),
+              south: within( view.getSouth() , 90 ) , west: within( view.getWest() , 180 ) , north: within( view.getNorth() , 90 ) , east: within( view.getEast() , 180 ),
+            } ) );
+            if ( asked === this.creditAsked ) Dom.text( this.creditText , credit );
+          } catch ( error ) { /* Google's name stays, without the rest. */ }
+        } , 300 );
+      },
+    } );
+    return new this.GoogleLayer( "/api/map/google/tiles/{z}/{x}/{y}" , { maxZoom: 22 } );
   },
 
   loadMapLibre() {

@@ -345,6 +345,11 @@ def access_of(request: Request) -> sources.Access:
     return sources.Access(keys=keys, urls=engine_urls(request), timeout=float(cfg.file.providers.timeout_s), own_required=own_required)
 
 
+def google_key(request: Request) -> str:
+    """The Google key this person may use, theirs or the shared one; "" for none."""
+    return access_of(request).keys.get("google", "")
+
+
 @route(
     "POST /api/route", summary="Plan a route",
     tag="Planner", errors=(400, 503),
@@ -737,14 +742,30 @@ class Place(Reply):
 
 class GeocodeReply(Reply):
     places: list[Place]
+    source: Annotated[Literal["google", "open"], Meta(description="Who answered: Google, whose name then has to be shown with the places, or routing.geocoder_url.")] = "open"
+
+
+def find_places(request: Request, base: str, query: str, near: list[float], *, limit: int = 6, lang: str = "") -> tuple[list[geocode.Place], str]:
+    """Places for a search, and who answered. Google for whoever has a key for
+    it and has not picked another map; the Nominatim server at base for
+    everyone else, and when Google refuses or finds nothing."""
+    key = google_key(request) if actor_from(request) is not None and _stored(request, "map_source", MAP_SOURCES) == "google" else ""
+    if key:
+        try:
+            if found := geocode.search_google(key, query, near, limit=limit, lang=lang):
+                return found, "google"
+        except geocode.GeocodeError as error:
+            print(f"[search] {error}", flush=True)
+    return geocode.search(base, query, near, limit=limit, lang=lang), "open"
 
 
 @route(
     "GET /api/geocode", summary="Search for a place",
     tag="Planner", errors=(404, 503),
-    description="Addresses and places matching q, anywhere, those in the map in view (near) first. Asked of "
-    "routing.geocoder_url by the server, at most once a second for everyone together; 404 while "
-    "place search is off.",
+    description="Addresses and places matching q, anywhere, those in the map in view (near) first. The server asks "
+    "Google when you have a Google key (your own or the shared one) and have not picked another map (map_source); "
+    "otherwise, or when Google refuses or finds nothing, routing.geocoder_url, at most once a second for everyone "
+    "together. 404 while place search is off.",
 )
 def search_places(request: Request, body: Geocode) -> GeocodeReply:
     if len(body.q.strip()) < 2:
@@ -757,10 +778,10 @@ def search_places(request: Request, body: Geocode) -> GeocodeReply:
         shown = _maps(request).shown()
         near = list(shown.bbox) if shown is not None else []
     try:
-        found = geocode.search(base, body.q, near, lang=body.lang)
+        found, source = find_places(request, base, body.q, near, lang=body.lang)
     except geocode.GeocodeError as error:
         raise Refused(503, str(error)) from None
-    return GeocodeReply(places=[Place(name=p.name, lat=p.lat, lon=p.lon) for p in found])
+    return GeocodeReply(places=[Place(name=p.name, lat=p.lat, lon=p.lon) for p in found], source=source)
 
 
 # --- live navigation: a shared map link -> a destination -------------------------
@@ -799,7 +820,7 @@ def live_resolve(request: Request, body: LiveResolve) -> LiveResolveReply:
     shown = _maps(request).shown()
     near = list(shown.bbox) if shown is not None else []
     try:
-        places = geocode.search(base, found.text, near, limit=1)
+        places, _ = find_places(request, base, found.text, near, limit=1)
     except geocode.GeocodeError:
         raise Refused(404, "the place in that link could not be looked up") from None
     if not places:
@@ -815,8 +836,15 @@ LoopPoints = Annotated[int, Meta(ge=4, le=8, extra={"error": "loop_points must b
 LoopReuse = Annotated[float, Meta(ge=1, le=10, extra={"error": "loop_reuse must be 1-10"})]
 MapLabels = Annotated[Literal["local", "english"], Meta(description="local: names as OpenStreetMap's map prints them; "
                                                         "english: Latin/English names above the local ones, and place search in English.")]
-MapSource = Annotated[Literal["public", "self"], Meta(description="public: the map from OpenStreetMap's and OpenFreeMap's tile servers; "
-                                                      "self: the map from this server's own tiles, when the owner has cut them (/tiles/tiles.json).")]
+MapSource = Annotated[Literal["google", "open", "self", "public"], Meta(
+    description="google: Google's map in the planner and Google's place search, for whoever has a Google key (their own or the shared "
+    "one), and the open map otherwise; open: the map from OpenStreetMap's and OpenFreeMap's tile servers; self: the map from this "
+    "server's own tiles, when the owner has cut them (/tiles/tiles.json); public: the name of the default before Google's map, "
+    "read as google.")]
+# The default first. "public" is not one: before Google's map it was saved with
+# every other planner default whether or not anyone had picked it, so it does
+# not say that someone wants the open map. "open" does.
+MAP_SOURCES = ("google", "open", "self")
 
 NavReturn = Annotated[Literal["recenter", "auto", "follow"], Meta(description="What navigation does after you move the map by hand. recenter: it stays "
                                                                  "until you tap Recenter; auto: it returns to the car after 10 seconds; "
@@ -839,7 +867,7 @@ class PlannerPrefs(Reply):
     loop_points: LoopPoints = 6
     loop_reuse: LoopReuse = 3.0
     map_labels: MapLabels = "local"
-    map_source: MapSource = "public"
+    map_source: MapSource = "google"
     nav_return: NavReturn = "recenter"
 
 
@@ -875,6 +903,7 @@ def _prefs_reply(request: Request) -> PrefsReply:
     # Saved before road rules: their two toggles, as rules.
     merged["road_rules"] = costs.rules_from_legacy(stored, base=defaults.road_rules)
     merged["road_factors"] = costs.clean_factors(merged["road_factors"])
+    merged["map_source"] = _map_source(merged["map_source"])
     return PrefsReply(prefs=msgspec.convert(merged, PlannerPrefs), saved=True)
 
 
@@ -916,12 +945,16 @@ def set_prefs(request: Request, body: SetPrefs) -> PrefsReply:
                          loop_points=body.loop_points or defaults.loop_points,
                          loop_reuse=body.loop_reuse if body.loop_reuse is not None else defaults.loop_reuse,
                          map_labels=body.map_labels or _stored(request, "map_labels", ("local", "english")),
-                         map_source=body.map_source or _stored(request, "map_source", ("public", "self")),
+                         map_source=_map_source(body.map_source or _stored(request, "map_source", MAP_SOURCES)),
                          nav_return=body.nav_return or _stored(request, "nav_return", ("recenter", "auto", "follow")))
     stored = msgspec.to_builtins(prefs)
     if not saved_routes.set_prefs(get_store(request), actor_from(request).user.id, stored):
         raise Refused.internal("planner prefs: the signed-in account has no record")
     return PrefsReply(prefs=prefs, saved=True)
+
+
+def _map_source(value: object) -> str:
+    return value if value in MAP_SOURCES else MAP_SOURCES[0]
 
 
 def _stored(request: Request, name: str, allowed: tuple[str, ...]) -> str:
@@ -956,13 +989,13 @@ class SetMapSource(RequestType):
 @route(
     "POST /api/planner/map-source", summary="Change where your map comes from",
     tag="Planner",
-    description="Saves map_source alone: the public map servers, or this server's own map tiles. The rest of your "
+    description="Saves map_source alone: Google's map, the open map, or this server's own map tiles. The rest of your "
     "planner defaults stay as they are.",
 )
 def set_map_source(request: Request, body: SetMapSource) -> PrefsReply:
     store, user_id = get_store(request), actor_from(request).user.id
     stored = dict(saved_routes.get_prefs(store, user_id) or {})
-    stored["map_source"] = body.map_source
+    stored["map_source"] = _map_source(body.map_source)
     if not saved_routes.set_prefs(store, user_id, stored):
         raise Refused.internal("planner prefs: the signed-in account has no record")
     return _prefs_reply(request)

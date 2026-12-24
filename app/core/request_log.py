@@ -7,7 +7,8 @@ middleware.server_error) but is what the owner needs.
 It sits inside RateLimit, so a flood of refused requests costs a 429 and
 nothing else. Skipped: the log's own endpoints (reading the log would fill
 it; page events arrive as kind "ui" entries of their own), /api/health and
-/api/ready (a probe every few seconds is noise), /metrics (so is a scrape), and,
+/api/ready (a probe every few seconds is noise), /metrics (so is a scrape),
+the tiles of Google's map (they would say where someone is looking), and,
 unless logs.static_assets is on, the page's scripts, styles and images.
 
 The settings are read on every request, not once at startup:
@@ -29,7 +30,7 @@ from starlette.types import ASGIApp , Message , Receive , Scope , Send
 from app.core import logs
 from app.core.config import Config
 from app.core.config_live import Holder
-from app.core.middleware import client_ip , normalise_path , static_asset , trusted_for
+from app.core.middleware import client_ip , google_map_part , normalise_path , static_asset , trusted_for
 from app.core.security import log_actor , scope_from
 
 
@@ -76,7 +77,7 @@ class RequestLog:
         # Matched as budget_for matches, lowercased and without a trailing
         # slash, so the two templates skip the same requests.
         path = normalise_path( scope.get( "path" , "" ) )
-        if path in ( "/api/logs/events" , "/api/health" , "/api/ready" , "/metrics" ) or path.startswith( "/api/owner/logs" ):
+        if path in ( "/api/logs/events" , "/api/health" , "/api/ready" , "/metrics" ) or path.startswith( "/api/owner/logs" ) or google_map_part( path ):
             return True
         return not cfg.logs.static_assets and static_asset( scope.get( "method" , "" ) , path )
 

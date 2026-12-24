@@ -357,10 +357,12 @@ routing:
   # used, in metres. 50-20000. [live]
   max_snap_m: 2000
 
-  # Place search: a Nominatim server, asked by this server (never by the
-  # browser) at most once a second, places in the map's view first. The public
-  # one is free for light use. Empty switches place search off; points can
-  # still be picked on the map. [live]
+  # Place search without Google (someone with no Google key to use, or who
+  # picked another map; or Google refused or found nothing): a Nominatim
+  # server, asked by this server (never by the browser) at most once a
+  # second, places in the map's view first. The public one is free for light
+  # use. Empty switches all place search off, Google's too; points can still
+  # be picked on the map. [live]
   geocoder_url: "https://nominatim.openstreetmap.org"
 
 # Other routing engines, asked beside our own router when a plan picks them

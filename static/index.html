@@ -390,9 +390,14 @@
                   <label class="form-check-label" for="plan-map-labels" data-i18n="plan.map_labels_english"></label>
                   <div class="small text-body-secondary" data-i18n="plan.map_labels_help"></div>
                 </div>
-                <div class="form-check form-switch mt-2 mb-0">
-                  <input class="form-check-input" type="checkbox" role="switch" id="plan-map-source" />
-                  <label class="form-check-label" for="plan-map-source" data-i18n="plan.map_source_self"></label>
+                <div class="mt-2 mb-0">
+                  <label class="form-label mb-1" for="plan-map-source" data-i18n="plan.map_source"></label>
+                  <select class="form-select form-select-sm mb-1" id="plan-map-source">
+                    <option value="google" data-i18n="plan.google_maps"></option>
+                    <option value="open" data-i18n="plan.map_source_open"></option>
+                    <option value="self" data-i18n="plan.map_source_self"></option>
+                  </select>
+                  <div id="plan-map-source-no-google" class="small text-body-secondary" hidden data-i18n="plan.map_source_no_google"></div>
                   <div class="small text-body-secondary" data-i18n="plan.map_source_help"></div>
                   <div id="plan-map-source-none" class="small text-body-secondary" hidden data-i18n="plan.map_source_none"></div>
                 </div>

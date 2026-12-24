@@ -1,4 +1,5 @@
-// The planner's map: Leaflet (vendored) over OpenStreetMap's tiles. It draws
+// The planner's map: Leaflet (vendored) over the picture
+// basemap.js picks. It draws
 // the stops as numbered pins and the routes as lines, and tells the planner
 // about clicks and drags. It keeps no route state of its own: planner.js
 // hands it everything to show each time.
@@ -22,7 +23,7 @@ const RouteMap = {
   init( elementId , handlers ) {
     // rotateControl: leaflet-rotate (loaded for Navigate) would add a compass button here.
     this.map = L.map( elementId , { zoomControl: true , attributionControl: true , rotateControl: false } );
-    Basemap.add( this.map );
+    Basemap.add( this.map , { google: true } );
     this.ring = L.layerGroup().addTo( this.map );
     this.lines = L.layerGroup().addTo( this.map );
     this.edit = L.layerGroup().addTo( this.map );

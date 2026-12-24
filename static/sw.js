@@ -23,7 +23,9 @@
 // network-first.
 //
 // OpenStreetMap's own tile servers are never cached: their usage policy
-// forbids fetching tiles ahead of use.
+// forbids fetching tiles ahead of use. Nor is Google's map, whose terms forbid
+// storing it: its tiles are under /api/ (app/routes/google_map.py), which
+// goes straight through.
 //
 // Every cross-origin request here is a CORS one (OpenFreeMap answers with
 // access-control-allow-origin: *), so the page's Cross-Origin-Embedder-Policy

@@ -245,7 +245,15 @@ SIGN_IN_PATHS = frozenset( {
 
 BUDGET_GENERAL = "general"
 BUDGET_SIGN_IN = "sign-in"
+# One look at a map is dozens of tiles, so they have a larger budget apart.
+BUDGET_MAP = "map"
+MAP_BUDGET_TIMES = 20
 BUDGET_NONE = "none"
+
+
+def google_map_part( normalised: str ) -> bool:
+    """A tile of Google's map, or its credit line (app/routes/google_map.py)."""
+    return normalised.startswith( "/api/map/google/" )
 
 
 def normalise_path( path: str ) -> str:
@@ -272,6 +280,8 @@ def budget_for( method: str , path: str ) -> str:
     normalised = normalise_path( path )
     if method == "POST" and normalised in SIGN_IN_PATHS:
         return BUDGET_SIGN_IN
+    if google_map_part( normalised ):
+        return BUDGET_MAP
     if static_asset( method , normalised ):
         return BUDGET_NONE
     return BUDGET_GENERAL
@@ -384,7 +394,7 @@ class RateLimit:
             await self.app( scope , receive , send )
             return
         cfg = self.settings.get()
-        limits = { BUDGET_SIGN_IN: cfg.rate_limit_signin_max }
+        limits = { BUDGET_SIGN_IN: cfg.rate_limit_signin_max , BUDGET_MAP: cfg.rate_limit_max * MAP_BUDGET_TIMES }
         limit = limits.get( budget , cfg.rate_limit_max )
         window = float( cfg.rate_limit_window_seconds )
         now = time.monotonic()
